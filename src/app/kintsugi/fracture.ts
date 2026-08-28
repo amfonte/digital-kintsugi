@@ -582,6 +582,34 @@ function pushTriangle(
   normals.push(a.nx, a.ny, a.nz, b.nx, b.ny, b.nz, c.nx, c.ny, c.nz);
 }
 
+function pushOrientedTriangle(
+  positions: number[],
+  normals: number[],
+  a: SurfaceSample,
+  b: SurfaceSample,
+  c: SurfaceSample,
+): void {
+  const e1x = b.x - a.x;
+  const e1y = b.y - a.y;
+  const e1z = b.z - a.z;
+  const e2x = c.x - a.x;
+  const e2y = c.y - a.y;
+  const e2z = c.z - a.z;
+  const fx = e1y * e2z - e1z * e2y;
+  const fy = e1z * e2x - e1x * e2z;
+  const fz = e1x * e2y - e1y * e2x;
+  const nx = a.nx + b.nx + c.nx;
+  const ny = a.ny + b.ny + c.ny;
+  const nz = a.nz + b.nz + c.nz;
+
+  if (fx * nx + fy * ny + fz * nz < 0) {
+    pushTriangle(positions, normals, a, c, b);
+    return;
+  }
+
+  pushTriangle(positions, normals, a, b, c);
+}
+
 function trackCentroid(builder: ShardBuilder, samples: readonly SurfaceSample[]): void {
   for (const sample of samples) {
     builder.positionSumX += sample.x;
@@ -1254,8 +1282,8 @@ export function buildFracture(
       const r11 = surfaces.rimAt(thetaB, t1);
       const r01 = surfaces.rimAt(thetaA, t1);
 
-      pushTriangle(builder.glazePositions, builder.glazeNormals, r00, r10, r11);
-      pushTriangle(builder.glazePositions, builder.glazeNormals, r00, r11, r01);
+      pushOrientedTriangle(builder.glazePositions, builder.glazeNormals, r00, r10, r11);
+      pushOrientedTriangle(builder.glazePositions, builder.glazeNormals, r00, r11, r01);
     }
   };
 
@@ -2430,8 +2458,8 @@ export function buildFracture(
     });
 
     for (let index = 1; index < polygon.length - 1; index += 1) {
-      pushTriangle(builder.glazePositions, builder.glazeNormals, outer[0], outer[index], outer[index + 1]);
-      pushTriangle(builder.glazePositions, builder.glazeNormals, inner[0], inner[index + 1], inner[index]);
+      pushOrientedTriangle(builder.glazePositions, builder.glazeNormals, outer[0], outer[index], outer[index + 1]);
+      pushOrientedTriangle(builder.glazePositions, builder.glazeNormals, inner[0], inner[index], inner[index + 1]);
     }
 
     trackCentroid(builder, outer);

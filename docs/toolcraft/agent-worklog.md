@@ -90,6 +90,28 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 
 ## Decision Trail
 
+### Iteration - Inner well faces ceiling lights
+
+- Request: Key/Fill at 100–300% only lit the outer wall/foot. The well stayed
+  black from a three-quarter view into the bowl.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Looking into the bowl, the glaze floor and inner wall
+  take overhead Key/Fill. The well brightens in the glaze color, not only a
+  rim sparkle.
+- Decision: Orient each glaze triangle so its winding matches the authored
+  clay-front normal (`pushOrientedTriangle`). Inner well faces the sky when
+  looking in; outer stays front-facing from outside. Two-sided shading no
+  longer flips the well toward the table.
+- Alternatives rejected: Moving Key/Fill under the vessel; treating the black
+  well as only a mirror or dark glaze.
+- Files changed: src/app/kintsugi/fracture.ts,
+  src/app/kintsugi-vessel-interior-lighting.test.ts,
+  .cursor/rules/vessel-interior-lighting.mdc,
+  docs/toolcraft/agent-worklog.md.
+- Verification: interior-lighting unit test on the committed bowl mesh.
+- Skipped checks: full `verify:perf` (facing/winding only). New vessel forms
+  left uncommitted.
+
 ### Iteration - Overhead key, fill, and softbox
 
 - Request: Key, fill, and softbox were lighting outsides and undersides; move

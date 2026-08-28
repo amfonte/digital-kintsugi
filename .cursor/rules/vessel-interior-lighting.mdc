@@ -1,0 +1,15 @@
+---
+description: Hollow vessel interiors must accept overhead light when viewed from inside; do not blame camera, glaze, or ceiling lights first.
+globs: src/app/kintsugi/**/*.{ts,tsx}
+alwaysApply: false
+---
+
+# Vessel interiors must light from above
+
+If the outside of a bowl/plate lights and the inside floor/well stays black under Key/Fill, that is a **facing bug**, not physics.
+
+Do not explain it as: the camera moved, the well is only a mirror, the glaze is too dark, or the lights should sit under the model.
+
+The ceiling lights are above the vessel. The inside must keep “front of clay” pointing at the sky **while the camera looks into the cavity**. Drawing both sides of a triangle flips that direction on the back. If the inside is built as the back of the paper, overhead lights never hit it.
+
+When changing vessel mesh, fracture skins, or two-sided materials: look into the well at three-quarter view with Key/Fill up and Ambient down. The well must brighten in the glaze color, not only a rim sparkle. If only the outer wall lights, fix inside facing/winding — do not move the lights under the floor.
