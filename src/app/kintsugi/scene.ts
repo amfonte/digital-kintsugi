@@ -386,16 +386,25 @@ export class KintsugiSceneManager {
 
     this.scene = new THREE.Scene();
 
-    const studioEnv = createStudioEnvironment(this.renderer);
+    const initialLighting = resolveStudioLighting(this.settings);
+    const studioEnv = createStudioEnvironment(this.renderer, {
+      domeScale: initialLighting.domeScale,
+      softboxScale: initialLighting.softboxScale,
+    });
 
     this.scene.environment = studioEnv.texture;
     this.disposeStudioEnvironment = studioEnv.dispose;
+    this.bakedDomeScale = initialLighting.domeScale;
+    this.bakedSoftboxScale = initialLighting.softboxScale;
 
     // Dedicated warm reflection map for the gold seams (see createGoldEnvironment).
     // Only the disposer is held: once goldMaterial exists its envMap is the
     // single source of truth for which bake is live, so a rebake has one place
     // to write rather than two that could drift apart.
-    const goldEnv = createGoldEnvironment(this.renderer);
+    const goldEnv = createGoldEnvironment(this.renderer, {
+      domeScale: initialLighting.domeScale,
+      softboxScale: initialLighting.softboxScale,
+    });
 
     this.disposeGoldEnvironment = goldEnv.dispose;
 
@@ -667,9 +676,11 @@ export class KintsugiSceneManager {
 
     this.applyLighting();
 
+    const lighting = resolveStudioLighting(next);
+
     if (
-      next.lightSoftbox !== previous.lightSoftbox ||
-      next.lightAmbientDome !== previous.lightAmbientDome
+      lighting.domeScale !== this.bakedDomeScale ||
+      lighting.softboxScale !== this.bakedSoftboxScale
     ) {
       // Deferred to the tick so a slider drag bakes once per frame instead of
       // once per committed value.

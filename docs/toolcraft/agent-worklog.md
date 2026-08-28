@@ -90,6 +90,40 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 
 ## Decision Trail
 
+### Iteration - Overhead key, fill, and softbox
+
+- Request: Key, fill, and softbox were lighting outsides and undersides; move
+  the rig over the objects so light comes from above.
+- Task type: Renderer visual mismatch (Tier 3).
+- User-visible result: Key and fill share height 5.2 and sit ~1.2 off center,
+  aimed at the origin. Softbox panels are ceiling slabs over the vessel.
+- Decision: Extract studio positions into `studio-rig.ts`. Move key to
+  `(0.9, 5.2, 0.8)` and fill to `(-0.9, 5.2, -0.7)`. Replace wall softboxes
+  with horizontal panels at y ≥ 5. Bake the first environment from the current
+  Lighting slider values so Softbox 120% is live on load.
+- Alternatives rejected: Leaving fill as a low side rake; keeping wall cards.
+- Files changed: src/app/kintsugi/studio-rig.ts, src/app/kintsugi/stage.ts,
+  src/app/kintsugi/scene.ts, src/app/kintsugi-studio-cove.test.ts,
+  docs/toolcraft/agent-worklog.md.
+- Verification: studio cove unit tests. Geometry / vessel-form work left
+  uncommitted.
+- Skipped checks: full `verify:perf` (same light count, positions only).
+
+### Iteration - Cove sky painted above the vessels
+
+- Request: Undersides were brighter than the tops; restore top-down studio cove.
+- Task type: Renderer visual mismatch (Tier 3).
+- User-visible result: The baked lighting room is bright overhead and dim under
+  the table.
+- Decision: Reverse the cove fade so stop 0 (floor) is lifted grey and stop 1
+  (zenith) is HDR white.
+- Alternatives rejected: Rotating the capture ball; moving key/fill under the
+  models.
+- Files changed: src/app/kintsugi/stage.ts,
+  src/app/kintsugi-studio-cove.test.ts, docs/toolcraft/agent-worklog.md.
+- Verification: studio cove unit test.
+- Skipped checks: full `verify:perf` (fade order only).
+
 ### Iteration 13 - Dark theme only
 
 - Request: Remove theme mode functionality and default to dark theme only.

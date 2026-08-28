@@ -1,6 +1,20 @@
 import * as THREE from "three";
 
 import { createSeededRandom } from "./fracture";
+import { studioSoftboxLayout } from "./studio-rig";
+
+export {
+  addStudioLighting,
+  resolveStudioLighting,
+  studioFillLightPosition,
+  studioKeyLightPosition,
+  studioLightBaseIntensity,
+} from "./studio-rig";
+export type {
+  StudioLights,
+  StudioLightingLevels,
+  StudioLightingPercents,
+} from "./studio-rig";
 
 // Shared studio setup for the live preview renderer and per-export renderers:
 // tone mapping, the PMREM cove environment, key/fill lighting, and the baked
@@ -98,9 +112,9 @@ export function createStudioEnvironment(
 
   scene.add(new THREE.Mesh(domeGeo, domeMat));
 
-  // [x,y,z, sx,sy,sz, hex, intensity]. The first entry is the key softbox and
-  // sits over keyLight's direction; the second is the fill over fillLight's; the
-  // third is a back bounce.
+  // Ceiling panels over the vessel (see studioSoftboxLayout). The first is the
+  // key softbox on keyLight's side; the second is the fill; the third is a
+  // back bounce. All three are horizontal slabs, not wall cards.
   //
   // ALL THREE ARE TRUE NEUTRALS, and so is every other emitter in the rig. An
   // earlier version ran a warm softbox (#fff4e4) against a cool fill (#e2ecff)
@@ -119,20 +133,18 @@ export function createStudioEnvironment(
   // the intensity so the panel dissolves back into the dome behind it. Trailing
   // element is that opacity; it stays 1 at and above 100%, so the tuned rig and
   // every brighter setting render exactly as before.
-  const panels: Array<
-    [number, number, number, number, number, number, string, number, number]
-  > = [
-    [2.6, 5.2, 2.4, 5, 0.2, 4.5, "#ffffff", 3.2 * softboxScale, Math.min(1, softboxScale)],
-    [-4.4, 2.4, -1.6, 0.2, 4, 4.5, "#ebebeb", 1.15, 1],
-    [0, 2.2, -5.6, 6, 4, 0.2, "#f7f7f7", 0.85, 1],
-  ];
-
-  for (const [x, y, z, sx, sy, sz, hex, intensity, opacity] of panels) {
+  for (const panel of studioSoftboxLayout) {
+    const [x, y, z] = panel.position;
+    const [sx, sy, sz] = panel.size;
+    const intensity = panel.scalesWithSoftbox
+      ? panel.intensity * softboxScale
+      : panel.intensity;
+    const opacity = panel.scalesWithSoftbox ? Math.min(1, softboxScale) : 1;
     const geo = track(new THREE.BoxGeometry(sx, sy, sz));
     const mat = track(
       new THREE.MeshStandardMaterial({
         color: 0x000000,
-        emissive: new THREE.Color(hex),
+        emissive: new THREE.Color(panel.hex),
         emissiveIntensity: intensity,
         metalness: 0,
         opacity,
@@ -173,9 +185,16 @@ export function createStudioEnvironment(
   };
 }
 
-// Vertical ramp for the cove dome. SphereGeometry runs uv.y from 0 at the south
-// pole to 1 at the north, and the default flipY maps canvas row 0 to uv.y 1, so
-// the first row drawn here is the zenith.
+// Vertical ramp for the cove dome. After upload, canvas stop 0 lands on the
+// south pole (world -Y, the floor) and stop 1 on the north pole (zenith). Paint
+// the floor first and the sky last so the room is bright-above / dark-below.
+export const studioCoveGradientStops: ReadonlyArray<readonly [number, string]> = [
+  [0, "#484848"],
+  [0.38, "#9f9f9f"],
+  [0.58, "#e0e0e0"],
+  [1, "#f9f9f9"],
+];
+
 function createStudioGradientTexture(): THREE.CanvasTexture {
   const height = 256;
   const canvas = document.createElement("canvas");
@@ -197,10 +216,9 @@ function createStudioGradientTexture(): THREE.CanvasTexture {
     // a tint on every dielectric in the scene; a neutral basecolor must render
     // neutral, and the warm/cool shaping belongs to the panels below, not to the
     // white point. Keep these R=G=B when adjusting the ramp.
-    gradient.addColorStop(0, "#f9f9f9");
-    gradient.addColorStop(0.42, "#e0e0e0");
-    gradient.addColorStop(0.62, "#9f9f9f");
-    gradient.addColorStop(1, "#484848");
+    for (const [stop, color] of studioCoveGradientStops) {
+      gradient.addColorStop(stop, color);
+    }
     context.fillStyle = gradient;
     context.fillRect(0, 0, 2, height);
   }
@@ -350,91 +368,6 @@ export function createGoldEnvironment(
     },
     texture: target.texture,
   };
-}
-
-// Analytic lights carry only part of the illumination now. Previously a single
-// hard key at 2.3 supplied ~79% of it, which is why the glaze looked bleached:
-// one white directional term dominating the shading leaves the albedo little say
-// in the final colour, and it drove lit values high enough to sit in the tone
-// curve's shoulder. The key and fill are cut roughly in half and the difference
-// is handed to the glaze's envMapIntensity, where the cove environment supplies
-// the same directions with tonal falloff instead.
-//
-// Both lights are pure white, matching the panels in createStudioEnvironment.
-// The key is the single largest energy term in the rig, so tinting it tints
-// everything: at 0xfff1e0 it was pushing the net illuminant to R/B 1.19 and
-// rendering neutral glazes as cream. The fill was cool (0xdfe8ff) to oppose it;
-// with nothing warm left to cancel, a cool fill just casts the shadow side blue,
-// so it is neutral too. Every emitter in the scene is now achromatic, which is
-// the only way a neutral basecolor renders as the swatch shows it.
-// The tuned intensities the Lighting controls scale. Exported so the scene can
-// recompute an absolute intensity from a percentage without duplicating the
-// numbers, and so a 100% slider is exactly this rig.
-export const studioLightBaseIntensity = {
-  fill: 0.35,
-  hemisphere: 0.1,
-  key: 1.3,
-} as const;
-
-export type StudioLights = {
-  fillLight: THREE.DirectionalLight;
-  hemisphereLight: THREE.HemisphereLight;
-  keyLight: THREE.DirectionalLight;
-};
-
-// The one place the Lighting controls' percentages become the absolute numbers
-// the renderer writes, so the preview, the export renderer, and the tests all
-// read the same mapping. 100 is the tuned rig above.
-export type StudioLightingPercents = {
-  lightAmbientDome: number;
-  lightExposure: number;
-  lightFill: number;
-  lightKey: number;
-  lightSoftbox: number;
-};
-
-export type StudioLightingLevels = {
-  domeScale: number;
-  exposure: number;
-  fillIntensity: number;
-  keyIntensity: number;
-  softboxScale: number;
-};
-
-export function resolveStudioLighting(
-  percents: StudioLightingPercents,
-): StudioLightingLevels {
-  return {
-    domeScale: percents.lightAmbientDome / 100,
-    exposure: percents.lightExposure / 100,
-    fillIntensity: studioLightBaseIntensity.fill * (percents.lightFill / 100),
-    keyIntensity: studioLightBaseIntensity.key * (percents.lightKey / 100),
-    softboxScale: percents.lightSoftbox / 100,
-  };
-}
-
-export function addStudioLighting(scene: THREE.Scene): StudioLights {
-  const keyLight = new THREE.DirectionalLight(0xffffff, studioLightBaseIntensity.key);
-
-  keyLight.position.set(2.6, 3.6, 1.8);
-  scene.add(keyLight);
-
-  const fillLight = new THREE.DirectionalLight(0xe8e8e8, studioLightBaseIntensity.fill);
-
-  fillLight.position.set(-3, 1.7, -1);
-  scene.add(fillLight);
-
-  // Kept faint: a hemisphere term is another flat achromatic wash, and the cove
-  // dome now does this job with an actual gradient.
-  const hemisphereLight = new THREE.HemisphereLight(
-    0xffffff,
-    0x858585,
-    studioLightBaseIntensity.hemisphere,
-  );
-
-  scene.add(hemisphereLight);
-
-  return { fillLight, hemisphereLight, keyLight };
 }
 
 export function createGroundShadowDisc(): THREE.Mesh {
