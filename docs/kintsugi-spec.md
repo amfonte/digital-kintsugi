@@ -71,16 +71,19 @@ seams, glaze + metal reflections), not a flat illustration.
 
 ## Control Section Inventory (by product entity / workflow stage)
 
-1. **Glaze** (entity: ceramic surface) — `Color` (color, default porcelain white),
-   `Finish` (segmented: Matte | Glossy).
-2. **Fracture** (workflow: breaking) — actions row `Vessel`: [Reset vessel], and
-   nothing else. The break is authored entirely by clicking the bowl, so the
-   quantities behind it are constants in `scene.ts`: warp seed (21), shards per
-   strike (4 — more reads as confetti, and since strikes overlay, a smaller
-   first batch buys more strikes before the cap), crack branching (35% — it only ever
-   redistributed a fixed seed budget, so it changed which cracks appeared but
-   never how many), and shatter spread (18% — on screen for one second of an
-   automatic beat).
+1. **Vessel** (entity: ceramic form) — `Form` (`imagePicker`: Bowl | Plate | Vase | Mug).
+   Switching form rebuilds the procedural lathe (and the mug handle) and discards
+   break history so the new vessel starts whole. Plate is the Blender saucer mesh
+   sampled from the subdivided silhouette (filleted lip and foot, angled recess
+   onto a brim, shallow well), as a lathe so fractures still run in (θ, s). Glaze
+   presets apply
+   to every form.
+2. **Glaze** (entity: ceramic surface) — glaze `imagePicker` (material identity).
+3. **Fracture** (workflow: breaking) — actions row `Vessel`: [Reset vessel], and
+   nothing else. The break is authored entirely by clicking the vessel, including
+   the mug handle: a click on the handle, or a seam that reaches it, fractures that
+   geometry too. Quantities behind the break are constants in `scene.ts`: warp seed
+   (21), shards per strike (4), crack branching (35%), shatter spread (18%).
 3. **Gold Seam** (entity: repair material) — `Width` (slider), `Relief` (slider,
    how proud the bead sits), `Metal color` (color, default gold).
 4. **Turntable** (workflow: motion) — `Auto-rotate` (switch, default on),
@@ -113,7 +116,40 @@ seams, glaze + metal reflections), not a flat illustration.
   preserved; product background drawn only when Include is on
   (`shouldIncludeToolcraftPreviewBackground`).
 - Bowl: LatheGeometry-style parametric shell — outer surface, inner surface, rim,
-  foot ring — generated on a shared (θ, t) grid.
+  foot ring — generated on a shared (θ, t) grid. Plate, vase, and mug body use the
+  same lathe sampler with different silhouettes from `docs/kintsugi/references/vessels`.
+  Plate is the open Blender mesh “Plate”, walked pole-to-pole on the Catmull-Clark
+  evaluated silhouette (not the sharp control cage) and scaled to rim radius 1: a
+  filleted lip, an inward recess onto a brim, a shallow cup well inside that brim,
+  and a rounded foot ring at ~0.50 radius.   Vase is the open Blender mesh “Vase”
+  (Catmull-Clark viewport level 2), scaled so the belly radius is 1 and the foot
+  contact sits on y = 0: a recessed underside that turns down into a standing
+  foot lip, wide belly, shoulder, narrow neck, and a bullnose lip. Inner and
+  outer share height on the wall.   Fracture rings pack onto the foot lip and
+  bullnose so those meridians are not one chamfered chord. At 100% zoom the
+  vase camera sits at distance 6 — 50% closer than the previous OrbitControls
+  maxDistance clamp of 9, which had been pinning the live size and swallowing
+  height-fit pullback. Plate and bowl keep the default offset. Fracture meridian rings on the plate
+  pack toward those high-curvature meridians so the bullnose is not a run of
+  linear facets; the inner lip corner is a mesh ring (the intended lip edge),
+  not a zigzag between two rings. Bowl sampling is unchanged. The mug adds
+  a tubular C-handle that participates in the same Voronoi ownership.
+  Disc glazes (terrazzo / speckle / marble) keep the bowl on a single polar
+  unwrap. On the plate the polar radius is meridian arc from the pole, so
+  chips run the well and over the lip on one chart. The underside matches
+  that radius at the outer-lip join, then scales by xz radius so the foot
+  still meets at the axis: the same chips, mirrored across the seam.   Vase
+  and mug keep a cylindrical belt on the tall wall, with disc glaze scale
+  lowered so the unique tile wraps three times on vase terrazzo/speckle,
+  twice on vase marble and the mug, instead of wallpapering the sparse
+  patches.   Glazed ceramic on the vase measures cylindrical v by integrating
+  ds/r along the meridian (not xz-radius, which stalls at the belly) and
+  snaps to one wrap so the pour band sits at the belly once. Floors switch
+  to a polar disc so the well and underside do not pinch to a starburst.
+  Bowl glazed ceramic stays Mercator-of-radius at four wraps. Those two
+  charts are both baked; the glaze shader patches
+  Three.js `#include` chunks so the
+  island mix can sample the second chart. The bowl-arc disc path is unchanged.
 - Fracture: seeded Voronoi in (θ, t) parameter space with wrap-around θ, per-seed
   distance noise for organic boundaries, branching = satellite seeds. Ownership
   is resolved once per strike (the running nearest-seed sampled at each batch

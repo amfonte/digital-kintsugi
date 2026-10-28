@@ -20,6 +20,7 @@ export const kintsugiTargets = {
   rotZ: "orientation.z",
   seamRelief: "seam.relief",
   seamWidth: "seam.width",
+  vesselForm: "vessel.form",
   vesselReset: "vessel.reset",
 } as const;
 
@@ -86,6 +87,7 @@ export function readKintsugiSettings(state: ToolcraftState): KintsugiSettings {
     rotZDeg: numberValue(values[kintsugiTargets.rotZ], defaults.rotZDeg),
     seamRelief: numberValue(values[kintsugiTargets.seamRelief], defaults.seamRelief),
     seamWidth: numberValue(values[kintsugiTargets.seamWidth], defaults.seamWidth),
+    vesselPreset: stringValue(values[kintsugiTargets.vesselForm], defaults.vesselPreset),
     // The Reset action commits a rising counter; the scene resets on any change.
     resetToken: numberValue(values[kintsugiTargets.vesselReset], defaults.resetToken),
   };

@@ -1,0 +1,18 @@
+---
+description: Open-well gold must match bowl-from-above; do not flatten seams or leave ribbed crack-fill walls on the floor.
+globs: src/app/kintsugi/**/*.{ts,tsx}
+alwaysApply: false
+---
+
+# Well gold matches the bowl from above
+
+The target is a repaired bowl looked at straight down: round gold in the
+crack. That is slightly proud. A ridge is a corrugated box — usually
+crack-fill walls on a shallow floor.
+
+Do not flatten the cap or fake roundness with normals. Skip well walls
+below `wellFloorS`; keep walls at the standing wall and lip.
+
+Follow `.cursor/skills/kintsugi-well-gold/SKILL.md`. Prove with bead
+height, no mid-wall gold on the floor, and a look straight down into the
+well.

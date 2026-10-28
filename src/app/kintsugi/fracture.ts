@@ -1,10 +1,13 @@
 import { createSeamWidthModel, seamHalfWidthAt } from "./seam-width";
 import type { SeamWidthModel } from "./seam-width";
-import type { Point3, SurfaceSample, VesselSurfaces } from "./vessel-profile";
+import type { Point3, SurfaceParam, SurfaceSample, VesselSurfaces } from "./vessel-profile";
+import { discVesselSSegments, discVesselThetaSegments, vesselMidpoint } from "./vessel-profile";
 
 // Where the user struck the vessel, in surface (theta, s) parameters. Cracks
 // radiate from each of these; the list is the vessel's whole break history.
-export type ImpactPoint = { s: number; theta: number };
+// Handle strikes use chart "handle": s is arc-length along the handle, theta
+// is the angle around the handle tube.
+export type ImpactPoint = SurfaceParam;
 
 export type FractureSettings = {
   branching: number;
@@ -49,7 +52,7 @@ export type ShardSource = {
   scatter: ShardScatter;
 };
 
-export type SeamParamPoint = { s: number; theta: number };
+export type SeamParamPoint = SurfaceParam;
 
 // How a seam path terminates: at a three-way crack junction, at the rim lip,
 // or dying out on the surface (pole side). The seam builder widens, caps, or
@@ -73,7 +76,9 @@ export type FractureResult = {
 };
 
 export const fractureThetaSegments = 200;
+export const discFractureThetaSegments = discVesselThetaSegments;
 export const fractureSSegments = 72;
+export const discFractureSSegments = discVesselSSegments;
 
 // Meridian sampling is clustered toward the pole. The bowl's center is an
 // up-facing cap only ~2% of the radius across; with uniform sampling the whole
@@ -216,16 +221,16 @@ function normalizeVector(vector: Point3, fallback: Point3): Point3 {
 // the strike landed, which is what the equal-radius ring below depends on.
 function surfaceTangentFrame(
   surfaces: VesselSurfaces,
-  theta: number,
-  s: number,
+  impact: SurfaceParam,
 ): { alongS: Point3; aroundTheta: Point3 } {
   // Sampled a hair inside the ends: at s = 0 every theta maps to the same point
   // on the axis, so the around-theta difference degenerates there.
-  const sampleS = Math.min(0.98, Math.max(0.02, s));
+  const sampleS = Math.min(0.98, Math.max(0.02, impact.s));
   const step = 0.01;
-  const here = surfaces.midpointAt(theta, sampleS);
-  const up = surfaces.midpointAt(theta, sampleS + step);
-  const side = surfaces.midpointAt(theta + step, sampleS);
+  const sample = { chart: impact.chart, s: sampleS, theta: impact.theta };
+  const here = vesselMidpoint(surfaces, sample);
+  const up = vesselMidpoint(surfaces, { ...sample, s: sampleS + step });
+  const side = vesselMidpoint(surfaces, { ...sample, theta: impact.theta + step });
   const alongS = normalizeVector(
     { x: up.x - here.x, y: up.y - here.y, z: up.z - here.z },
     { x: 0, y: 1, z: 0 },
@@ -381,8 +386,8 @@ function generateImpactSeeds(
   noiseSeed: number,
   existing: readonly FractureSeed[],
 ): Point3[] {
-  const center = warpPoint(surfaces.midpointAt(impact.theta, impact.s), noiseSeed);
-  const frame = surfaceTangentFrame(surfaces, impact.theta, impact.s);
+  const center = warpPoint(vesselMidpoint(surfaces, impact), noiseSeed);
+  const frame = surfaceTangentFrame(surfaces, impact);
   // Satellites are spent out of the strike's own budget, but never down past the
   // rays the junction needs, so a minimal strike (two or three seeds) puts all of
   // them on the ring. Note the caller trims the last batch to whatever the shard
@@ -486,7 +491,7 @@ function generateSeeds(
         ? perStrike
         : distanceToExistingCrack(
               seeds,
-              warpPoint(surfaces.midpointAt(impact.theta, impact.s), noiseSeed),
+              warpPoint(vesselMidpoint(surfaces, impact), noiseSeed),
               index,
             ) < nearbyCrackReach
           ? throughStrikeRays
@@ -557,7 +562,40 @@ export function nearestSurfaceParam(
     }
   }
 
-  return { s: (low + high) / 2, theta };
+  const body: ImpactPoint = { s: (low + high) / 2, theta };
+  const handle = surfaces.handle;
+
+  if (!handle) {
+    return body;
+  }
+
+  let handleU = 0.5;
+  let handleV = 0;
+  let handleDistance = Number.POSITIVE_INFINITY;
+  const uCount = 24;
+  const vCount = 16;
+
+  for (let uIndex = 0; uIndex <= uCount; uIndex += 1) {
+    const u = uIndex / uCount;
+
+    for (let vIndex = 0; vIndex < vCount; vIndex += 1) {
+      const v = (vIndex / vCount) * Math.PI * 2;
+      const sample = handle.midpointAt(u, v);
+      const distance = Math.hypot(sample.x - point.x, sample.y - point.y, sample.z - point.z);
+
+      if (distance < handleDistance) {
+        handleDistance = distance;
+        handleU = u;
+        handleV = v;
+      }
+    }
+  }
+
+  if (handleDistance + 0.008 < bestDistance) {
+    return { chart: "handle", s: handleU, theta: handleV };
+  }
+
+  return body;
 }
 
 type ShardBuilder = {
@@ -619,7 +657,7 @@ function trackCentroid(builder: ShardBuilder, samples: readonly SurfaceSample[])
   }
 }
 
-type ParamPoint = { s: number; theta: number };
+type ParamPoint = SurfaceParam;
 
 // boundary marks points lying on the fracture line itself; shard skins pull
 // back from these to open the gap the gold will fill.
@@ -643,9 +681,12 @@ export function buildFracture(
   surfaces: VesselSurfaces,
   settings: FractureSettings,
 ): FractureResult {
-  const T = fractureThetaSegments;
-  const S = fractureSSegments;
+  const T = surfaces.metrics.thetaSegments ?? fractureThetaSegments;
+  const S =
+    surfaces.metrics.sSegments ??
+    (surfaces.metrics.poleSampling === "disc" ? discFractureSSegments : fractureSSegments);
   const dTheta = (Math.PI * 2) / T;
+  const meridian = surfaces.metrics.meridianFromGrid ?? warpMeridian;
   const seamHalfGap = settings.gapHalf ?? defaultSeamHalfGap;
 
   // Junction/rim pool centers, collected as the fracture is cut, so the width
@@ -687,7 +728,7 @@ export function buildFracture(
     for (let i = 0; i < T; i += 1) {
       const id = j * T + i;
       const warped = warpPoint(
-        surfaces.midpointAt(i * dTheta, warpMeridian(j / S)),
+        surfaces.midpointAt(i * dTheta, meridian(j / S)),
         noiseSeed,
       );
 
@@ -705,9 +746,9 @@ export function buildFracture(
     let total = 0;
 
     for (let j = 0; j <= S; j += 1) {
-      const here = surfaces.midpointAt(0, warpMeridian(j / S));
-      const near = surfaces.midpointAt(0, warpMeridian(Math.min(S, j + 1) / S));
-      const away = surfaces.midpointAt(0, warpMeridian(Math.max(0, j - 1) / S));
+      const here = surfaces.midpointAt(0, meridian(j / S));
+      const near = surfaces.midpointAt(0, meridian(Math.min(S, j + 1) / S));
+      const away = surfaces.midpointAt(0, meridian(Math.max(0, j - 1) / S));
       const span = Math.hypot(near.x - away.x, near.y - away.y, near.z - away.z) / 2;
 
       rowArea[j] = Math.hypot(here.x, here.z) * dTheta * span;
@@ -913,8 +954,12 @@ export function buildFracture(
     }
 
     // Near the pole every vertex is nearly equidistant from the seeds, which
-    // produces alternating sliver wedges. Propagate ownership downward from the
-    // first stable ring so cracks continue cleanly into the bowl center.
+    // produces alternating sliver wedges. Copy the first stable ring (j = 3)
+    // onto the innermost three rings so cracks continue into the center. This
+    // is the bowl's original circle-origin fix. A wider s-band copy was used
+    // to drag plate-well cracks to the axis; that rewrote the bowl foot too.
+    // Disc vessels still close the well with the pole fan below, not by
+    // expanding this neighborhood.
     for (let j = 0; j < 3; j += 1) {
       for (let i = 0; i < T; i += 1) {
         const from = (3 * T + i) * generations;
@@ -1023,7 +1068,7 @@ export function buildFracture(
       j,
       key: `g${id}`,
       owner: owners[id],
-      s: warpMeridian(j / S),
+      s: meridian(j / S),
       theta: i * dTheta,
     };
   };
@@ -1203,26 +1248,24 @@ export function buildFracture(
     handleBoundary(cNext, cPrev, lone.owner, next.owner);
   };
 
-  // Pole fan: every fan triangle meets at the exact pole point, and boundary
-  // cuts run straight from ring 1 into the pole.
-  const polePoint: KeyedPoint = { key: "pole", s: 0, theta: 0 };
-  // At s = 0 every theta maps to the same point on the axis, so a pole endpoint
-  // can carry the theta of the crack that arrives there without moving. It must:
-  // the gold centerline is resampled by lerping (theta, s), so a run ending at
-  // theta 0 instead of its own theta would spiral around the center rather than
-  // driving straight into it. All of them still share the key "pole", which is
-  // what makes the chainer treat the center as one high-degree junction.
+  // Pole fan: every vessel welds the first ring to the axis. Skipping this on
+  // a disc well left a hole at the origin; keep it so plate and bowl both stay
+  // closed at the center.
+  const poleS = meridian(0);
+  const polePoint: KeyedPoint = { boundary: true, key: "pole", s: poleS, theta: 0 };
   const poleAt = (theta: number): KeyedPoint => ({
     boundary: true,
     key: "pole",
-    s: 0,
+    s: poleS,
     theta,
   });
+  const poleFanJ = 1;
+
   let poleIsCracked = false;
 
   for (let i = 0; i < T; i += 1) {
-    const vL = makeVertex(i, 1);
-    const vR = makeVertex(i + 1, 1);
+    const vL = makeVertex(i, poleFanJ);
+    const vR = makeVertex(i + 1, poleFanJ);
 
     if (vL.owner === vR.owner) {
       emitPolygon(vL.owner, [polePoint, vL, vR]);
@@ -1233,8 +1276,6 @@ export function buildFracture(
 
     emitPolygon(vL.owner, [polePoint, vL, c]);
     emitPolygon(vR.owner, [polePoint, c, vR]);
-    // Through handleBoundary (not straight into wallSegments) so the ring-1 ->
-    // pole cut is a GOLD segment too, not just a crack wall.
     handleBoundary(poleAt(c.theta), c, vL.owner, vR.owner);
     poleIsCracked = true;
   }
@@ -1248,7 +1289,7 @@ export function buildFracture(
   }
 
   // Body quads between ring j and j+1.
-  for (let j = 1; j < S; j += 1) {
+  for (let j = poleFanJ; j < S; j += 1) {
     for (let i = 0; i < T; i += 1) {
       const v00 = makeVertex(i, j);
       const v10 = makeVertex(i + 1, j);
@@ -1836,7 +1877,13 @@ export function buildFracture(
       for (const [key, vec] of map) {
         const cut = prefixLength(key);
         const prefix = key.slice(0, cut);
-        const adjacency = keyNeighbors.get(key.slice(cut));
+        const pointKey = key.slice(cut);
+
+        if (pointKey === "pole") {
+          continue;
+        }
+
+        const adjacency = keyNeighbors.get(pointKey);
 
         if (!adjacency) {
           continue;
@@ -1906,7 +1953,11 @@ export function buildFracture(
   const addRetreated = (owner: number, point: KeyedPoint): void => {
     const key = `${owner}|${point.key}`;
 
-    if (point.key === "pole" || retreatedPos.has(key)) {
+    if (point.key === "pole") {
+      return;
+    }
+
+    if (retreatedPos.has(key)) {
       return;
     }
 
@@ -2011,6 +2062,7 @@ export function buildFracture(
     // so smoothing can't round off the crack's real corners or drag the rim.
     const adjacency = keyNeighbors.get(point.key);
     const pin =
+      point.key === "pole" ||
       point.key.startsWith("j") ||
       p.s >= 0.999 ||
       (adjacency ? adjacency.has("pole") : false);
@@ -2531,6 +2583,159 @@ export function buildFracture(
       }
     }
   });
+
+  const handle = surfaces.handle;
+
+  if (handle && seeds.length > 0) {
+    const generations = seeds[seeds.length - 1].batch + 1;
+    const handleUSegments = 36;
+    const handleVSegments = 14;
+    const handleOwners: Int32Array = new Int32Array(
+      (handleUSegments + 1) * handleVSegments,
+    );
+    const tupleKey = (tuple: readonly number[]): string => tuple.join(",");
+    const cellByTuple = new Map<string, number>();
+
+    for (let index = 0; index < ownership.cellTuples.length; index += 1) {
+      cellByTuple.set(tupleKey(ownership.cellTuples[index]), index);
+    }
+
+    const generationOwnersAt = (point: Point3): number[] => {
+      const tuple: number[] = [];
+      let best = 0;
+      let bestDistance = Number.POSITIVE_INFINITY;
+      let generation = 0;
+
+      for (let index = 0; index < seeds.length; index += 1) {
+        while (seeds[index].batch > generation) {
+          tuple.push(best);
+          generation += 1;
+        }
+
+        const distance = Math.hypot(
+          point.x - seeds[index].x,
+          point.y - seeds[index].y,
+          point.z - seeds[index].z,
+        );
+
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          best = index;
+        }
+      }
+
+      while (generation < generations) {
+        tuple.push(best);
+        generation += 1;
+      }
+
+      return tuple;
+    };
+
+    const cellIdForPoint = (point: Point3): number => {
+      const tuple = generationOwnersAt(point);
+      const exact = cellByTuple.get(tupleKey(tuple));
+
+      if (exact !== undefined) {
+        return exact;
+      }
+
+      let best = 0;
+      let bestScore = -1;
+
+      for (let index = 0; index < ownership.cellTuples.length; index += 1) {
+        const cell = ownership.cellTuples[index];
+        let score = 0;
+
+        for (let generation = 0; generation < tuple.length; generation += 1) {
+          if (cell[generation] !== tuple[generation]) {
+            break;
+          }
+
+          score += 1;
+        }
+
+        if (score > bestScore) {
+          bestScore = score;
+          best = index;
+        }
+      }
+
+      return best;
+    };
+
+    for (let j = 0; j <= handleUSegments; j += 1) {
+      const u = j / handleUSegments;
+
+      for (let i = 0; i < handleVSegments; i += 1) {
+        const v = (i / handleVSegments) * Math.PI * 2;
+        const warped = warpPoint(handle.midpointAt(u, v), noiseSeed);
+
+        handleOwners[j * handleVSegments + i] = cellIdForPoint(warped);
+      }
+    }
+
+    const handleVertex = (i: number, j: number): { i: number; j: number; owner: number; u: number; v: number } => {
+      const iNorm = ((i % handleVSegments) + handleVSegments) % handleVSegments;
+
+      return {
+        i: iNorm,
+        j,
+        owner: handleOwners[j * handleVSegments + iNorm],
+        u: j / handleUSegments,
+        v: (iNorm / handleVSegments) * Math.PI * 2,
+      };
+    };
+
+    const emitHandleTriangle = (
+      owner: number,
+      a: { u: number; v: number },
+      b: { u: number; v: number },
+      c: { u: number; v: number },
+    ): void => {
+      const builder = builderFor(owner);
+      const outerA = handle.outerAt(a.u, a.v);
+      const outerB = handle.outerAt(b.u, b.v);
+      const outerC = handle.outerAt(c.u, c.v);
+      const innerA = handle.innerAt(a.u, a.v);
+      const innerB = handle.innerAt(b.u, b.v);
+      const innerC = handle.innerAt(c.u, c.v);
+
+      pushOrientedTriangle(builder.glazePositions, builder.glazeNormals, outerA, outerB, outerC);
+      pushOrientedTriangle(builder.glazePositions, builder.glazeNormals, innerA, innerB, innerC);
+      trackCentroid(builder, [outerA, outerB, outerC, innerA, innerB, innerC]);
+    };
+
+    for (let j = 0; j < handleUSegments; j += 1) {
+      for (let i = 0; i < handleVSegments; i += 1) {
+        const v00 = handleVertex(i, j);
+        const v10 = handleVertex(i + 1, j);
+        const v11 = handleVertex(i + 1, j + 1);
+        const v01 = handleVertex(i, j + 1);
+        const centroid = handle.midpointAt((v00.u + v11.u) * 0.5, v00.v);
+        const owner = cellIdForPoint(warpPoint(centroid, noiseSeed));
+
+        emitHandleTriangle(owner, v00, v10, v11);
+        emitHandleTriangle(owner, v00, v11, v01);
+
+        const corners = [v00, v10, v11, v01];
+
+        for (let edge = 0; edge < 4; edge += 1) {
+          const a = corners[edge];
+          const b = corners[(edge + 1) % 4];
+
+          if (a.owner !== b.owner) {
+            segments.push({
+              a: { chart: "handle", s: a.u, theta: a.v },
+              aKey: `h${a.j}:${a.i}`,
+              b: { chart: "handle", s: b.u, theta: b.v },
+              bKey: `h${b.j}:${b.i}`,
+            });
+          }
+        }
+      }
+    }
+  }
 
   const seamPaths = chainSeamSegments(segments);
 

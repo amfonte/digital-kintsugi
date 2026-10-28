@@ -33,11 +33,18 @@ export const appProductReadiness: ToolcraftProductReadiness = {
   productSummary:
     "An interactive 3D kintsugi visualizer: a procedural porcelain bowl in a studio-lit three.js scene that shatters into Voronoi shards and repairs with raised metallic gold seams.",
   requestedBehavior:
-    "Render a real 3D ceramic vessel with orbit camera, studio lighting, and environment reflections; shatter it into irregular mesh shards along Voronoi crack lines with a physics-like settle; repair it with slightly-raised gold ribbons that follow the cracks; expose crack density/branching, seam width, selectable glaze presets, auto-rotate, per-axis rotation, and still image plus turntable video export at a selectable frame rate with easing control.",
+    "Render a real 3D ceramic vessel with orbit camera, studio lighting, and environment reflections; shatter it into irregular mesh shards along Voronoi crack lines with a physics-like settle; repair it with slightly-raised gold ribbons that follow the cracks; expose selectable vessel forms, selectable glaze presets, auto-rotate, per-axis rotation, and still image plus turntable video export at a selectable frame rate with easing control.",
 };
 
 export const appControlSectionInventory: readonly ToolcraftControlSectionInventoryEntry[] =
   [
+    {
+      entity: "Ceramic vessel form",
+      groupingReason:
+        "The form picker chooses which procedural vessel the fracture and glaze are applied to.",
+      targets: ["vessel.form"],
+      title: "Vessel",
+    },
     {
       entity: "Ceramic glaze surface",
       groupingReason:
@@ -101,6 +108,22 @@ export const appControlSectionInventory: readonly ToolcraftControlSectionInvento
   ];
 
 export const appAcceptance: readonly ToolcraftComponentAcceptance[] = [
+  {
+    automated: true,
+    automatedTestName: "kintsugi acceptance: vessel form maps to a rebuilt profile",
+    browser: true,
+    browserTestName: "browser: kintsugi vessel form changes the rendered silhouette",
+    componentType: "imagePicker",
+    evidence: "product-output",
+    expectedObservable:
+      "The 3D vessel silhouette changes to the selected form (bowl, plate, vase, or mug) and starts whole.",
+    fixture: "Default whole bowl with Auto-rotate off.",
+    id: "vessel-form",
+    kind: "control",
+    optionCoverage: "each-visible-item",
+    target: "vessel.form",
+    userAction: "Click a vessel swatch in the Vessel picker.",
+  },
   {
     automated: true,
     automatedTestName: "kintsugi acceptance: glaze preset maps to the glaze material",

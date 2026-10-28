@@ -36,7 +36,7 @@ export const kintsugiRendererPipeline: ToolcraftRendererPipeline = {
     {
       interaction: "control-change",
       invalidates: ["fracture-build", "seam-build", "scene-render"],
-      targets: ["vessel.reset"],
+      targets: ["vessel.reset", "vessel.form"],
     },
     {
       interaction: "control-change",
@@ -89,10 +89,10 @@ export const kintsugiRendererPipeline: ToolcraftRendererPipeline = {
   ],
   passes: [
     {
-      cacheKey: ["vessel.reset"],
+      cacheKey: ["vessel.reset", "vessel.form"],
       id: "fracture-build",
       inputs: ["vessel-profile-surfaces"],
-      invalidatedBy: ["vessel.reset"],
+      invalidatedBy: ["vessel.reset", "vessel.form"],
       kind: "preprocess",
       output: "intermediate",
       quality: "full",
@@ -101,10 +101,10 @@ export const kintsugiRendererPipeline: ToolcraftRendererPipeline = {
     {
       // Seam width/relief are now baked constants, so the ribbons only rebuild
       // when the fracture they follow changes.
-      cacheKey: ["vessel.reset"],
+      cacheKey: ["vessel.reset", "vessel.form"],
       id: "seam-build",
       inputs: ["fracture-build"],
-      invalidatedBy: ["vessel.reset"],
+      invalidatedBy: ["vessel.reset", "vessel.form"],
       kind: "vector-build",
       output: "intermediate",
       quality: "full",
@@ -130,6 +130,7 @@ export const kintsugiRendererPipeline: ToolcraftRendererPipeline = {
       cacheKey: [
         "vessel.glaze",
         "vessel.reset",
+        "vessel.form",
         "scene.background",
         "export.includeBackground",
         "orientation.x",
@@ -144,6 +145,7 @@ export const kintsugiRendererPipeline: ToolcraftRendererPipeline = {
       invalidatedBy: [
         "vessel.glaze",
         "vessel.reset",
+        "vessel.form",
         "scene.background",
         "export.includeBackground",
         "orientation.x",

@@ -31,6 +31,11 @@ import {
 } from "./kintsugi/scene";
 import { buildSeamGeometry } from "./kintsugi/seams";
 import { resolveStudioLighting, studioLightBaseIntensity } from "./kintsugi/stage";
+import {
+  defaultVesselPresetId,
+  getVesselPreset,
+  vesselPickerItems,
+} from "./kintsugi/vessel-library";
 import { createVesselSurfaces } from "./kintsugi/vessel-profile";
 
 const surfaces = createVesselSurfaces();
@@ -75,6 +80,7 @@ function seamTriangleArea(
   positions: Float32Array,
   index: Uint32Array,
   coverages?: Float32Array,
+  faces?: Float32Array,
 ): number {
   let area = 0;
 
@@ -82,6 +88,13 @@ function seamTriangleArea(
     const ia = index[k];
     const ib = index[k + 1];
     const ic = index[k + 2];
+    if (faces) {
+      const face = (faces[ia] + faces[ib] + faces[ic]) / 3;
+
+      if (face > 0.15 && face < 0.85) {
+        continue;
+      }
+    }
     const a = ia * 3;
     const b = ib * 3;
     const c = ic * 3;
@@ -112,6 +125,40 @@ function seamTriangleArea(
 }
 
 describe("kintsugi product acceptance", () => {
+  it("kintsugi acceptance: vessel form maps to a rebuilt profile", () => {
+    const settings = readKintsugiSettings(
+      stateWithValues({ [kintsugiTargets.vesselForm]: "vase" }),
+    );
+
+    expect(settings.vesselPreset).toBe("vase");
+    expect(readKintsugiSettings(stateWithValues({})).vesselPreset).toBe(
+      defaultVesselPresetId,
+    );
+
+    for (const item of vesselPickerItems) {
+      expect(getVesselPreset(item.value).id).toBe(item.value);
+
+      const presetSurfaces = createVesselSurfaces(item.value);
+      const once = buildFracture(
+        presetSurfaces,
+        struck({ branching: crackBranching, density: shardsPerStrike, seed: 21 }),
+      );
+
+      expect(presetSurfaces.metrics.height).toBeGreaterThan(0.05);
+      expect(once.shardCount).toBeGreaterThan(0);
+    }
+
+    const mug = createVesselSurfaces("mug");
+    const handleHit = mug.handle?.outerPoint(0.5, 0);
+
+    expect(mug.handle).toBeDefined();
+    expect(handleHit).toBeDefined();
+
+    if (handleHit) {
+      expect(nearestSurfaceParam(mug, handleHit).chart).toBe("handle");
+    }
+  });
+
   it("kintsugi acceptance: glaze preset maps to the glaze material", () => {
     const settings = readKintsugiSettings(
       stateWithValues({ [kintsugiTargets.glaze]: "marble" }),
@@ -417,9 +464,14 @@ describe("kintsugi product acceptance", () => {
     });
 
     expect(
-      seamTriangleArea(generous.positions, generous.index, generous.coverages),
+      seamTriangleArea(generous.positions, generous.index, generous.coverages, generous.faces),
     ).toBeGreaterThan(
-      seamTriangleArea(restrained.positions, restrained.index, restrained.coverages) * 1.3,
+      seamTriangleArea(
+        restrained.positions,
+        restrained.index,
+        restrained.coverages,
+        restrained.faces,
+      ) * 1.3,
     );
   });
 

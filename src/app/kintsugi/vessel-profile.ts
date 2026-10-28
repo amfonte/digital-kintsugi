@@ -1,3 +1,6 @@
+import { createLatheVesselSurfaces } from "./vessel-lathe";
+import { defaultVesselPresetId, isVesselPresetId } from "./vessel-library";
+
 export type SurfaceSample = {
   nx: number;
   ny: number;
@@ -9,7 +12,53 @@ export type SurfaceSample = {
 
 export type Point3 = { x: number; y: number; z: number };
 
+export type VesselChart = "body" | "handle";
+
+export type VesselMetrics = {
+  centerY: number;
+  height: number;
+  maxRadius: number;
+  // "cap" packs fracture rings into a small curved pole (bowl foot). "disc"
+  // packs extra rings onto a flat well and lip; the pole fan still welds the
+  // first ring to the axis so the well does not open a hole.
+  poleSampling: "cap" | "disc";
+  unwrap: "bowl-arc" | "radial";
+  // Inner s below which crack-fill walls are omitted. Disc floors (plate well,
+  // vase/mug floor) skip those walls so gold is the bowl cap, not lathe-rib
+  // sides. Bowl omits this and keeps walls on the curved interior.
+  wellFloorS?: number;
+  // Maps even grid u = j/S onto surface s. Cap vessels omit this and keep the
+  // shared pole-packed warp in the fracture builder. Disc vessels may pack
+  // extra rings onto high-curvature meridians (plate lip) without touching bowl.
+  meridianFromGrid?: (u: number) => number;
+  // Circumferential grid count. Cap vessels omit this and keep the shared
+  // bowl theta. Disc plates need a tighter ring so the inner lip crease is
+  // not a visible 200-gon at zoom.
+  thetaSegments?: number;
+  // Meridian grid count. Cap vessels omit this and keep the shared bowl
+  // budget. A tall lathe with a foot ring and a bullnose lip needs more
+  // rings than the bowl so those short meridians are not one long chord.
+  sSegments?: number;
+};
+
+export {
+  discVesselSSegments,
+  discVesselThetaSegments,
+  vaseVesselSSegments,
+} from "./vessel-grid";
+
+export type HandleSurfaces = {
+  innerAt: (u: number, v: number) => SurfaceSample;
+  innerFast: (u: number, v: number) => SurfaceSample;
+  innerPoint: (u: number, v: number) => Point3;
+  midpointAt: (u: number, v: number) => Point3;
+  outerAt: (u: number, v: number) => SurfaceSample;
+  outerFast: (u: number, v: number) => SurfaceSample;
+  outerPoint: (u: number, v: number) => Point3;
+};
+
 export type VesselSurfaces = {
+  handle?: HandleSurfaces;
   innerAt: (theta: number, s: number) => SurfaceSample;
   // Fast sample: wobbled position + analytic (ideal-arc) normal, skipping the
   // finite-difference normal. Enough to orient a decal whose own shading normal
@@ -18,6 +67,7 @@ export type VesselSurfaces = {
   // Position-only accessors (no normal at all), for the many cheap distance
   // samples the gold field takes before it ever needs a normal.
   innerPoint: (theta: number, s: number) => Point3;
+  metrics: VesselMetrics;
   midpointAt: (theta: number, s: number) => Point3;
   outerAt: (theta: number, s: number) => SurfaceSample;
   outerFast: (theta: number, s: number) => SurfaceSample;
@@ -25,6 +75,90 @@ export type VesselSurfaces = {
   rimAt: (theta: number, t: number) => SurfaceSample;
   rimPoint: (theta: number, t: number) => Point3;
 };
+
+export type SurfaceParam = {
+  chart?: VesselChart;
+  s: number;
+  theta: number;
+};
+
+export function isHandleParam(point: SurfaceParam | undefined): boolean {
+  return point?.chart === "handle";
+}
+
+export function vesselMidpoint(surfaces: VesselSurfaces, point: SurfaceParam): Point3 {
+  if (isHandleParam(point) && surfaces.handle) {
+    return surfaces.handle.midpointAt(point.s, point.theta);
+  }
+
+  return surfaces.midpointAt(point.theta, point.s);
+}
+
+export function vesselOuterAt(surfaces: VesselSurfaces, point: SurfaceParam): SurfaceSample {
+  if (isHandleParam(point) && surfaces.handle) {
+    return surfaces.handle.outerAt(point.s, point.theta);
+  }
+
+  return surfaces.outerAt(point.theta, point.s);
+}
+
+export function vesselInnerAt(surfaces: VesselSurfaces, point: SurfaceParam): SurfaceSample {
+  if (isHandleParam(point) && surfaces.handle) {
+    return surfaces.handle.innerAt(point.s, point.theta);
+  }
+
+  return surfaces.innerAt(point.theta, point.s);
+}
+
+export function vesselOuterPoint(surfaces: VesselSurfaces, point: SurfaceParam): Point3 {
+  if (isHandleParam(point) && surfaces.handle) {
+    return surfaces.handle.outerPoint(point.s, point.theta);
+  }
+
+  return surfaces.outerPoint(point.theta, point.s);
+}
+
+export function vesselInnerPoint(surfaces: VesselSurfaces, point: SurfaceParam): Point3 {
+  if (isHandleParam(point) && surfaces.handle) {
+    return surfaces.handle.innerPoint(point.s, point.theta);
+  }
+
+  return surfaces.innerPoint(point.theta, point.s);
+}
+
+export function vesselOuterFast(surfaces: VesselSurfaces, point: SurfaceParam): SurfaceSample {
+  if (isHandleParam(point) && surfaces.handle) {
+    return surfaces.handle.outerFast(point.s, point.theta);
+  }
+
+  return surfaces.outerFast(point.theta, point.s);
+}
+
+export function vesselInnerFast(surfaces: VesselSurfaces, point: SurfaceParam): SurfaceSample {
+  if (isHandleParam(point) && surfaces.handle) {
+    return surfaces.handle.innerFast(point.s, point.theta);
+  }
+
+  return surfaces.innerFast(point.theta, point.s);
+}
+
+export function sAtInnerRadius(surfaces: VesselSurfaces, radius: number): number {
+  let lo = 0;
+  let hi = 1;
+
+  for (let step = 0; step < 24; step += 1) {
+    const mid = (lo + hi) * 0.5;
+    const point = surfaces.innerPoint(0, mid);
+
+    if (Math.hypot(point.x, point.z) < radius) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+
+  return hi;
+}
 
 // Analytic bowl silhouette: both skins are vertically scaled circular arcs in
 // the r/y half-plane, so curvature and normals stay perfectly smooth (a
@@ -312,7 +446,22 @@ function profileSample(
   return { nx, ny, nz, x: point.x, y: point.y, z: point.z };
 }
 
-export function createVesselSurfaces(): VesselSurfaces {
+const bowlMetrics: VesselMetrics = {
+  centerY: rimHeight * 0.5,
+  height: rimHeight,
+  maxRadius: outerRimRadius,
+  poleSampling: "cap",
+  unwrap: "bowl-arc",
+};
+
+export function createVesselSurfaces(presetId: string = defaultVesselPresetId): VesselSurfaces {
+  const id = isVesselPresetId(presetId) ? presetId : defaultVesselPresetId;
+  const lathe = createLatheVesselSurfaces(id);
+
+  if (lathe) {
+    return lathe;
+  }
+
   const outerAt = (theta: number, s: number): SurfaceSample =>
     profileSample(outerProfile, theta, s, 1);
 
@@ -439,6 +588,7 @@ export function createVesselSurfaces(): VesselSurfaces {
     innerAt,
     innerFast,
     innerPoint,
+    metrics: bowlMetrics,
     midpointAt,
     outerAt,
     outerFast,

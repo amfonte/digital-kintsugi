@@ -90,61 +90,1254 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 
 ## Decision Trail
 
+### Iteration - Restore seams to the 9:41 pre-foot snapshot
+
+- Request: The 5:22 well-gold restore was not far enough back. Wall
+  seams were correct in the 9:41 AM thread (clay-body wipe plan, before
+  any foot code). Revert to that point so foot work can start over.
+- Task type: Renderer restore / visual mismatch rollback (Tier 3).
+- User-visible result: Gold wall beads are the 9:41 `buildGrid` seams
+  again. No wiped-foot material group, no `wipedFootS`, no foot-pad skip
+  in gold. Glaze UV work from Oct 26 is kept. Bisque crack walls are
+  cream `#e6dcc8`.
+- Source/reference checked: Agent thread
+  `724d06cc-da0a-4917-98e8-be30b459ee7f` (9:41 AM clay-body reply);
+  Cursor checkpoints `6c4c12a8` (Oct 26 17:08 scene/glaze), `2ae1131b`
+  (Oct 26 14:31 seams/lathe), `3ae7328f` files/seams.ts (17:00 start =
+  untouched 9:41 seams), `947b3fbe` files/vessel-profile.ts with
+  `wipedFootS` stripped.
+- Reference inputs: User paste of the 9:41 clay-body wipe reply.
+- Docs/contracts read: AGENTS.md, workflow.md, runtime-boundary.md,
+  core/performance.md, decision-contract.md, renderer-technique.md,
+  performance.md, acceptance-testing.md, kintsugi-well-gold.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `workflow-required`.
+- Decision: Reconstruct the last pre-9:43 tree from checkpoints. Delete
+  `wiped-foot.ts`, `surface-textures.ts`, and the foot tests. Put
+  procedural maps back in `stage.ts`. Outer skin is glaze+bisque only.
+- Alternatives rejected: Another in-place foot/seam patch (already
+  failed); restoring only `seams.ts` from 5:22 (that file already had
+  foot-pad comments); restoring git HEAD (too old; loses glaze UV).
+- State/output mapping: Strike → `buildFracture` glaze/bisque groups →
+  `buildSeamGeometry` `buildGrid` caps → gold mesh. No third foot group.
+- Files changed: src/app/kintsugi/seams.ts, scene.ts, fracture.ts,
+  stage.ts, vessel-profile.ts, vessel-lathe.ts, glaze-library.ts;
+  plate/vase/glaze-uv tests; docs/kintsugi-spec.md;
+  docs/toolcraft/agent-worklog.md; well-gold skill. Deleted
+  wiped-foot.ts, surface-textures.ts, wiped-foot and foot-gold tests.
+- Verification: Targeted vitest on seam/profile/glaze-uv tests; browser
+  check of a cracked bowl wall seam.
+- Skipped checks: Full `verify:perf` / `verify:final`. This is a restore
+  to a known-good renderer snapshot, not first-working delivery or a
+  performance complaint.
+- Risks: Foot work is fully undone, including the cream `#F6F3EE` clay
+  wipe. Restart that as an isolated material change that does not edit
+  `seams.ts`.
+
+### Iteration - Vase glazed ceramic pole pinch
+
+- Request: Extreme pinching at the vase top and base on glazed ceramic;
+  the middle looks good.
+- Task type: Renderer visual mismatch / glaze UV (Tier 3).
+- User-visible result: Form → Vase + Glazed keeps the belly pour. The
+  underside and well are a polar disc (no starburst). Wall grain stays
+  square on the neck and foot instead of fanning to a point. Bowl glazed
+  ceramic is unchanged.
+- Source/reference checked: User stills of the underside starburst (red X)
+  and three-quarter pinching arrows; kintsugi-glaze-uv (floor = polar disc,
+  wall = cylindrical belt); cylindricalUnwrapUvs comments on u=theta shear.
+- Reference inputs: Chat screenshots of the vase underside with a red X
+  and the standing wall with "pinching" labeled at neck and foot.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  performance.md, component-rules.md, acceptance-testing.md,
+  kintsugi-glaze-uv, systematic-debugging, writing-plans, threejs-materials.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `workflow-required`.
+- Decision: Vase/mug glazed ceramic uses the island mix: polar disc on the
+  floors, uv1 cylindrical on the wall. Wall v is ∫ ds/r along the meridian
+  so texel aspect stays square where radius shrinks. `formUnwrapOffset`
+  0.601 parks the pour at the belly after that integral. One wrap stays.
+- Alternatives rejected: Height-v everywhere (middle good, poles shear);
+  Mercator-of-radius (belly stall and mirrored pour); mixing disagreeing
+  charts in the fragment (ghosts); triplanar (same ghosting); fewer than
+  one wrap at the neck (cannot close).
+- State/output mapping: `vessel.form` vase + glazed-ceramic → island
+  shader (uv0 polar floors, uv1 conformal cylinder) + `glazeIslandFlags`
+  + `formUnwrapOffset` 0.601.
+- Files changed: src/app/kintsugi/glaze-disc-uv.ts,
+  src/app/kintsugi/glaze-island-shader.ts, src/app/kintsugi/glaze-library.ts,
+  src/app/kintsugi/scene.ts, src/app/kintsugi-plate-glaze-uv.test.ts,
+  docs/kintsugi-spec.md, docs/toolcraft/agent-worklog.md.
+- Verification: Targeted `kintsugi-plate-glaze-uv`. Agent browser Form →
+  Vase, Glazed: underside is a disc crop not a starburst; wall tapers are
+  finer but square; pour still at the belly. Bowl Glazed still Mercator.
+- Skipped checks: full `verify:perf` (UV bake, not workload).
+  `verify:quick` still fails on pre-existing line-budget giants.
+- Risks: 1 wrap at the neck is still ~2.5× finer than the belly; that is
+  circumference, not a pole singularity. The floor/wall crease is a hard
+  chart join (same as disc glazes). Mug ceramic now uses polar floors too.
+
+### Iteration - Vase glazed ceramic pour at the belly
+
+- Request: Glazed ceramic on the vase looks like 4 wraps; what would
+  decreasing wraps do to the mid-body stretch? Prefer the dark pour closer
+  to the widest part, not repeating on the vertical face.
+- Task type: Renderer visual mismatch / glaze UV (Tier 3).
+- User-visible result: Form → Vase + Glazed shows one pour ring at the belly.
+  The mid-body smear is gone. Bowl glazed ceramic is unchanged (4 wraps,
+  Mercator-of-radius).
+- Source/reference checked: User stills of the belly smear and the lower-wall
+  pour; Poliigon 10828 pour row at ~V 0.30; vase outer knots (belly y≈2.00,
+  r=1; lip y≈2.88).
+- Reference inputs: Chat screenshots of the vase with the mid-band circled
+  and the lower pour arrowed; glaze UV inventory table (uv1 cylindrical,
+  tiling 0.8333 → 4 wraps, unwrapOffset −0.426).
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  performance.md, component-rules.md, acceptance-testing.md,
+  kintsugi-glaze-uv, systematic-debugging, writing-plans, threejs-materials,
+  threejs-textures.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `workflow-required`.
+- Decision: Vase uv1 measures v in world Y, not xz-radius. `formTiling`
+  0.2083 snaps to 1 wrap; `formUnwrapOffset` 0.46 parks the pour at the
+  belly without crossing V=0 on the wall. Bowl keeps tiling 0.8333 and
+  offset −0.426.
+- Alternatives rejected: Only lowering wraps on Mercator-of-radius (belly
+  still stalls; same radius still mirrors the pour); 2 wraps + height-v
+  (wall span 0.92 tiles starting at −0.42 still crosses V=0, second dark
+  ring); mixing two charts (ghosts).
+- State/output mapping: `vessel.form` vase + glazed-ceramic → height-v
+  uv1 bake + `glazeTilingForForm` / `glazeUnwrapOffsetForForm` →
+  `texture.repeat` / `texture.offset`.
+- Files changed: src/app/kintsugi/glaze-library.ts, src/app/kintsugi/scene.ts,
+  src/app/kintsugi-plate-glaze-uv.test.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: Targeted `kintsugi-plate-glaze-uv`. Agent browser Form →
+  Vase, Glazed. Bowl Glazed still uses the bowl unwrap.
+- Skipped checks: full `verify:perf` (UV bake/repeat, not workload).
+  `verify:quick` still fails on pre-existing line-budget giants.
+- Risks: One wrap makes the unique tile larger around the belly; the region
+  below the pour is the darker lower third of the map, so the foot reads
+  darker than the shoulder. Mug still uses Mercator-of-radius.
+
+### Iteration - Vase disc glazes at 3/2 wraps
+
+- Request: Try 3 wraps for terrazzo and speckled ceramic and 2 wraps for marble.
+- Task type: Renderer visual mismatch / glaze scale (Tier 3).
+- User-visible result: Form → Vase terrazzo and speckle wrap three times;
+  marble wraps twice. Mug stays two. Bowl/plate unchanged.
+- Source/reference checked: Live two-wrap stills; glaze-uv seam rule
+  (`12 * tiling / 3` integer).
+- Reference inputs: User request after the two-wrap pass.
+- Docs/contracts read: AGENTS.md, workflow.md (already read this session),
+  kintsugi-glaze-uv.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `workflow-required`.
+- Decision: Vase `formTiling` 0.75 for speckle/terrazzo (3 wraps) and 0.5 for
+  marble (2 wraps). Both stay on the 0.25 tiling grid so the strip still closes.
+- Alternatives rejected: Keeping 2/1 from the last pass (user asked to step
+  up); 4–6 wraps (original wallpaper).
+- State/output mapping: `vessel.form` vase + disc glaze → `formTiling` →
+  `texture.repeat`.
+- Files changed: src/app/kintsugi/glaze-library.ts,
+  src/app/kintsugi-plate-glaze-uv.test.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: Targeted `kintsugi-plate-glaze-uv`. Agent browser Form → Vase
+  terrazzo, speckle, marble.
+- Skipped checks: full `verify:perf` (repeat scalar only).
+- Risks: Three wraps can show a period if you hunt; still half the original
+  terrazzo count.
+
+### Iteration - Vase terrazzo and speckle at two wraps
+
+- Request: Try two wraps instead of one. Terrazzo and speckled ceramic do not
+  look good with a single wrap.
+- Task type: Renderer visual mismatch / glaze scale (Tier 3).
+- User-visible result: Form → Vase terrazzo and speckle wrap twice around the
+  wall. Marble stays one wrap. Mug stays two. Bowl/plate unchanged.
+- Source/reference checked: Live vase stills after the 1-wrap pass; glaze-uv
+  seam rule (`12 * tiling / 3` must be integer).
+- Reference inputs: User note that one wrap is too coarse on terrazzo and
+  speckle.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, renderer-technique.md (already read this session),
+  kintsugi-glaze-uv.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `workflow-required`.
+- Decision: Raise vase `formTiling` to 0.5 for speckled-ceramic and terrazzo
+  (2 wraps). Leave marble at 0.25 (veins already read as one unique map).
+- Alternatives rejected: Two wraps on marble as well (user only rejected the
+  chip glazes); back to 4–6 wraps (wallpaper returns).
+- State/output mapping: `vessel.form` vase + speckle/terrazzo → tiling 0.5 →
+  `texture.repeat`.
+- Files changed: src/app/kintsugi/glaze-library.ts,
+  src/app/kintsugi-plate-glaze-uv.test.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: Targeted `kintsugi-plate-glaze-uv`. Agent browser Form → Vase
+  terrazzo and speckle.
+- Skipped checks: full `verify:perf` (repeat scalar only).
+- Risks: Two wraps can still show a paired sparse patch 180° apart.
+
+### Iteration - Disc glazes stop wallpapering the vase
+
+- Request: Terrazzo/speckle/marble on the vase show repeating less-dense
+  patches. Can that be counteracted?
+- Task type: Renderer visual mismatch / glaze scale (Tier 3).
+- User-visible result: Form → Vase on those three glazes shows the unique tile
+  once around the wall; mug twice. Bowl and plate chip size unchanged.
+- Source/reference checked: User still of vase terrazzo with circled sparse
+  repeats; glaze-uv skill (do not blend disagreeing charts); cylindrical strip
+  bakes 12 turns so `texture.repeat` still closes.
+- Reference inputs: Chat screenshot of vase terrazzo with four circled sparse
+  clusters.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, renderer-technique.md, core/performance.md,
+  kintsugi-glaze-uv, threejs-materials, threejs-textures, systematic-debugging,
+  writing-plans.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `workflow-required`.
+- Decision: Keep the polar-floor / cylindrical-wall charts. Lower disc
+  `formTiling` on vase to 0.25 (1 wrap) and mug to 0.5 (2 wraps). Those values
+  keep `12 * tiling / 3` integer so the back cut still matches. Do not mix two
+  UV offsets (ghosts) and do not change bowl-arc unwrap.
+- Alternatives rejected: Texture bombing / dual-sample blend (ghosting, extra
+  fetches); ClampToEdge (stretches the tile edge); one shared form scale for
+  all three presets (cannot keep 4, 5, and 6 wraps all integer below 1×);
+  lowering bowl/plate tiling (those forms are not wallpapered).
+- State/output mapping: `vessel.form` vase/mug + disc glaze →
+  `glazeTilingForForm` → `texture.repeat` on the loaded PBR maps.
+- Files changed: src/app/kintsugi/glaze-library.ts, src/app/kintsugi/scene.ts,
+  src/app/kintsugi-plate-glaze-uv.test.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: Targeted `kintsugi-plate-glaze-uv`. Agent browser Form → Vase
+  terrazzo/speckle/marble. Skipped full `verify:perf` (repeat scalar only).
+- Skipped checks: full `verify:perf` (post-first-working; UV repeat, not
+  workload). `verify:quick` still fails on pre-existing line-budget giants.
+- Risks: Vase chips read larger than the bowl. If that is too coarse, step
+  vase tiling to 0.5 (2 wraps) without reopening the seam.
+
+### Iteration - Vase break seams follow well-gold
+
+- Request: Did the vase break mapping use the well-gold rule? The vase seam has
+  many defects when it breaks.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Vase repair gold is the bowl cap in the crack, not
+  a lathe-ribbed ridge. Floor crack-fill walls are omitted; standing-wall and
+  lip walls stay. Belly cracks follow the wall instead of long chords.
+- Source/reference checked: `.cursor/rules/kintsugi-well-gold.mdc`; worklog
+  note that vase/mug still emitted well walls (`poleSampling: cap`); live vase
+  strike (faceted ridge, stair-step belly cracks); plate well skip at `s < 0.82`.
+- Reference inputs: Live Form → Vase strike stills before/after; well-gold rule;
+  prior plate well-gold stills (bowl cap, no floor ribs).
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  component-rules.md, acceptance-testing.md, performance.md, systematic-debugging,
+  writing-plans, kintsugi-well-gold, kintsugi-glaze-uv.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Previous vase lathe/camera/glaze passes did not apply well-gold.
+  Skip crack-fill walls below inner floor crease (`wellFloorS`) on radial lathes,
+  keep the shared cap, densify standing-wall meridian rings, and scale gold
+  meridian rows with height (capped 2.25×) so the bead is not a one-row strip.
+- Alternatives rejected: Skipping walls for all `s < 0.82` on vase (opens the
+  standing wall); switching vase `poleSampling` to disc (foot/underside packing);
+  uncapped 3.5× gold rows (239k vertices over the 220k seam budget).
+- State/output mapping: `vessel.form` = vase → `wellFloorS` from inner disc
+  slope → `buildCrackFill` skips floor walls; `createTurnMeridian` wall floor →
+  fracture paths; `buildSeamGeometry` face rows from height → WebGL gold.
+- Files changed: src/app/kintsugi/vessel-profile.ts,
+  src/app/kintsugi/vessel-lathe.ts, src/app/kintsugi/seams.ts,
+  src/app/kintsugi/vessel-meridian.ts, src/app/kintsugi-vase-profile.test.ts,
+  docs/toolcraft/agent-worklog.md.
+- Verification: vase and plate profile tests (well gold, no floor mid-walls,
+  wall mid-walls present, vertex count < 220k); vase camera and glaze UV;
+  product performance tests; agent browser Form → Vase strike, zoomed gold,
+  not a ribbed box.
+- Skipped checks: full `verify:perf` (post-first-working quality pass; not a
+  performance complaint). `verify:quick` still fails on pre-existing line-budget
+  giants (fracture, scene, seams).
+- Risks: A grazing look into an open floor crack can show a thin slot without
+  walls. Gold row scale is capped so a dense vase network stays inside the seam
+  vertex budget; extreme zoom can still show a slightly flatter bead than the
+  bowl. Mug reuses `wellFloorS` but was not the visual target this pass.
+
+### Iteration - Vase 100% scale actually 50% larger
+
+- Request: The vase still looks small vs plate/bowl at 100%. The previous
+  camera pullback was not visible. Make it 50% larger than the current 100% view.
+- Task type: Renderer camera / visual mismatch (Tier 3).
+- User-visible result: Form → Vase at 100% zoom is 50% larger on screen than
+  the clamped view the user had; plate and bowl framing unchanged.
+- Source/reference checked: User 100% stills of vase vs plate vs bowl; scene.ts
+  OrbitControls minDistance 1.4 / maxDistance 9; framedCameraOffset height-fit.
+- Reference inputs: User annotated screenshots of vase, plate, and bowl at 100%
+  canvas zoom.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  component-rules.md, acceptance-testing.md, performance.md, systematic-debugging,
+  writing-plans, threejs-fundamentals.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: The live 100% vase size was OrbitControls.maxDistance = 9, not the
+  height-fit. Bowl-height fit wanted ~13; the later 1.5× fit wanted ~9 — both
+  landed on the clamp, so the last pass was a no-op. Raise maxDistance to 18
+  and place the vase camera at 9/1.5 = 6 so 100% is actually 50% larger.
+- Alternatives rejected: Another height-fit multiplier (still eaten until the
+  clamp moves); scaling the mesh 1.5× (gold seam world-widths would thin);
+  matching plate/bowl canvas fill (that would be more than 50% vs current).
+- State/output mapping: `vessel.form` = vase → `framedCameraScale` uses
+  `vaseCameraDistance = 6` → OrbitControls position at 100% zoom.
+- Files changed: src/app/kintsugi/vessel-camera.ts, src/app/kintsugi/scene.ts,
+  src/app/kintsugi-vase-camera.test.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: `kintsugi-vase-camera.test.ts` plus vase/plate profile tests.
+  Agent browser at 100% zoom: vase now fills the canvas like plate/bowl; plate
+  and bowl framing unchanged.
+- Skipped checks: full `verify:perf` (post-first-working camera-framing edit;
+  not a performance complaint). `verify:quick` still fails on pre-existing
+  line-budget giants (fracture, scene, seams, two test files). Orbit dolly
+  range only widened.
+- Risks: A closer vase can clip more when X is tilted to the underside; max
+  orbit is now 18 so the user can still pull back.
+
+### Iteration - Vase foot lip, bullnose, and on-screen scale
+
+- Request: The underside does not look like the Blender model — the foot should
+  have a lip with a recess. The top edge is chamfered instead of a smooth
+  bullnose. The vase is much smaller than the plate and bowl; it should be ~50%
+  larger at 100% zoom.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Vase shows a recessed underside turning down into
+  a standing foot ring, a rounded lip instead of a chamfer, and a ~50% larger
+  default framing versus the previous bowl-height fit.
+- Source/reference checked: Blender MCP on object `Vase` (Catmull-Clark viewport
+  level 2). Plane-bisect meridian: foot contact r≈0.549 z≈−0.002, recess floor
+  z≈0.025, lip outer equator r≈0.423 rolling to crown r≈0.400 z≈2.904.
+- Reference inputs: User stills of the app underside and rim vs Blender foot
+  and bullnose; live `vase.blend` object `Vase`.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  component-rules.md, acceptance-testing.md, performance.md, kintsugi-spec.md,
+  kintsugi-glaze-uv skill, systematic-debugging, writing-plans.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Keep the sampled silhouette and height-paired skins. Insert the
+  missing foot-wall knots so Hermite cannot skip the recess lip. Pack meridian
+  rings onto the foot and bullnose (96 vase rings, turn-weighted bands and
+  pins). Frame the vase with a 1.5× bowl-height fit so 100% zoom is 50% closer.
+- Alternatives rejected: Scaling the mesh 1.5× (camera pullback would cancel
+  it); switching vase to plate `disc` pole sampling (wall glaze would go
+  polar); putting the whole bullnose in the 2-step rim strip (that strip is
+  only the crown join); changing bowl/plate/mug framing.
+- State/output mapping: `vessel.form` = vase → denser foot knots + packed
+  meridian → WebGL foot ring and bullnose. Camera offset uses
+  `vaseFrameHeight = 0.74 * 1.5` when the preset is vase.
+- Files changed: src/app/kintsugi/vessel-lathe.ts,
+  src/app/kintsugi/vessel-lathe-knots.ts, src/app/kintsugi/vessel-grid.ts,
+  src/app/kintsugi/vessel-meridian.ts, src/app/kintsugi/vessel-profile.ts,
+  src/app/kintsugi/fracture.ts, src/app/kintsugi/scene.ts,
+  src/app/kintsugi-vase-profile.test.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: vase silhouette + meridian unit tests; vase glaze UV; targeted
+  `verify:quick`; agent browser Form → Vase underside, rim, and 100% framing.
+- Skipped checks: full `verify:perf` (post-first-working silhouette/framing
+  edit; not a performance complaint). Vase ring count 72 → 96, still under the
+  plate’s 104. Rebuild timing covered by existing product perf test.
+- Risks: Hermite is still an approximation of Catmull-Clark. A 50% closer
+  camera can clip a fully tilted underside more easily; orbit still frames
+  the pivot.
+
+### Iteration - Vase silhouette from the Blender lathe
+
+- Request: Revise the existing vase to the open Blender model. Match loop cuts,
+  curvature, and scale.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Vase uses the Blender “Vase” silhouette (foot ring,
+  belly, shoulder, neck, flared lip) instead of the earlier guessed profile.
+- Source/reference checked: Blender MCP on object `Vase` in `vase.blend`
+  (Subdivision viewport levels=2, render=3, Catmull-Clark). Cage loop cuts plus
+  a meridian-plane walk of the evaluated mesh (38,914 verts).
+- Reference inputs: Open Blender file object `Vase`.
+- Docs/contracts read: AGENTS.md, workflow.md, runtime-boundary.md,
+  core/performance.md, renderer-technique.md, kintsugi-spec.md, threejs-geometry,
+  threejs-fundamentals.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Replace `vaseOuter` / `vaseInner` with samples of the subdivided
+  silhouette, scaled so the belly radius is 1 and the foot contact is y = 0.
+  Pair both skins by height on the wall. Keep pole sampling `cap` and the
+  cylindrical wall glaze. Turn-weighted meridian rings follow the foot, shoulder,
+  and lip. Wobble is off so the measured profile stays round.
+- Alternatives rejected: Importing the subdivided triangle mesh (fracture is
+  parametric); sampling only the control cage (knife-edge foot and lip);
+  independent arc-length on each skin (a crack would cut diagonally through
+  the wall); plate `disc` pole sampling (that switches the wall glaze to polar).
+- State/output mapping: `vessel.form` = vase → subdivided lathe knots →
+  `createLatheVesselSurfaces` → WebGL vessel.
+- Files changed: src/app/kintsugi/vessel-lathe.ts,
+  src/app/kintsugi/vessel-meridian.ts, src/app/kintsugi-vase-profile.test.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: vase silhouette unit test; plate profile and vase glaze UV
+  tests; agent browser Form → Vase against the Blender still.
+- Skipped checks: full `verify:perf` (post-first-working silhouette edit;
+  tessellation count unchanged). `verify:quick` unless the targeted tests fail.
+- Risks: Hermite between samples is close to Catmull-Clark, not identical.
+  The lip roll sits in a short height band, so a coarse ring budget can still
+  soften that flare.
+
+### Iteration - Plate underside polar radius matches the lip join
+
+- Request: Line up the two glaze placements at the underside seam so the
+  same chips meet, mirroring the projection across that ring.
+- Task type: Renderer / custom WebGL glaze UV (visual mismatch).
+- User-visible result: Form → Plate disc glazes keep the lip meridian-arc
+  polar chart. At the underside join the second chart uses that same polar
+  radius, then scales with xz radius toward the foot. Chips match across
+  the ring and turn back toward the bottom center.
+- Source/reference checked: User underside still with sliced chips on a
+  concentric ring; `lipJoinChartGap` was > 0.04 because underside used raw
+  xz-radius polar.
+- Reference inputs: User-attached plate terrazzo underside stills with
+  arrows on the join ring.
+- Docs/contracts read: `docs/toolcraft/workflow.md`, `decision-contract.md`,
+  `core/runtime-boundary.md`, `renderer-technique.md`, `component-rules.md`,
+  `acceptance-testing.md`, `performance.md`.
+- Contract rules applied: `canvas-no-app-ui`, `renderer-technique-inventory`,
+  `acceptance-product-observable`, `workflow-required`.
+- Decision: Polar strip radius = `pathRJoin * rho / outerLipJoinRho`. Do
+  not lerp disagreeing samples across that ring.
+- Alternatives rejected: Shader blend of unmatched charts (ghost);
+  continuing meridian arc to the foot (stretch into the axis).
+- State/output mapping: plate + disc glaze → matched polar radius at
+  `outerLipJoinS` → same chips on both sides of the underside ring.
+- Files changed: `src/app/kintsugi/glaze-disc-uv.ts`,
+  `src/app/kintsugi-plate-glaze-uv.test.ts`, `src/app/kintsugi/glaze-library.ts`,
+  `src/app/kintsugi/scene.ts`, `docs/kintsugi-spec.md`,
+  `docs/toolcraft/agent-worklog.md`.
+- Verification: Targeted `kintsugi-plate-glaze-uv`. Agent-browser: Form →
+  Plate, terrazzo, underside of the lip ring.
+- Skipped checks: Full `npm run verify:perf` (post-first-working UV chart
+  alignment, not a workload complaint). `npm run verify:quick` still fails
+  on pre-existing integrity/line-budget issues.
+- Risks: Chips on the underside are slightly finer than a raw xz-radius
+  disc because the join radius is larger than world rho. The pattern
+  reflects across the seam by construction.
+
+### Iteration - Plate lip uses one meridian-arc polar chart
+
+- Request: There is still a 0/1 seam in the middle of the top of the plate
+  lip after chips start to curve over it. Fix it or say it cannot be fixed.
+- Task type: Renderer / custom WebGL glaze UV (visual mismatch).
+- User-visible result: Form → Plate disc glazes run one polar chart from the
+  well over the lip crown and down the outer fillet. Terrazzo chips continue
+  across that top; the xz-radius fold at max radius is gone. Underside and
+  foot stay xz-radius polar. Vase/mug walls stay cylindrical.
+- Source/reference checked: Sampled plate profile: rim arc is 0.005, the
+  crown is inner s=1 meeting outer s=1; rim stayed island 0 (rho disc) while
+  outer s=0.98 was island 1 (strip) with UV gap 0.21. Rho is not monotonic
+  over the bullnose so two charts had to meet on the visible top.
+- Reference inputs: User-attached plate terrazzo still with the 0/1 cut
+  circled on the left lip crown.
+- Docs/contracts read: `docs/toolcraft/workflow.md`, `decision-contract.md`,
+  `core/runtime-boundary.md`, `core/performance.md`, `renderer-technique.md`,
+  `component-rules.md`, `acceptance-testing.md`, `performance.md`.
+- Contract rules applied: `canvas-no-app-ui`, `renderer-technique-inventory`,
+  `acceptance-product-observable`, `workflow-required`.
+- Decision: On polar plates, disc UV radius is meridian arc from the pole
+  (equals xz radius on the flat well). Inner, rim, and outer lip bake island
+  0. Island 1 (rho polar) starts under the plate at `outerLipJoinS`. This
+  can be fixed; mixing two disagreeing charts on the crown cannot.
+- Alternatives rejected: Keeping rim on rho disc (folds at max radius; the
+  0/1 the user circled); blending disc/strip on the crown (ghost, not
+  continuity); one rho disc over the whole plate (same fold); continuing
+  arc polar onto the foot (stretches the underside).
+- State/output mapping: `vessel.form` plate + disc glaze → `uvAt` disc =
+  arc polar on the visible top → shader samples that chart through the lip.
+- Files changed: `src/app/kintsugi/glaze-disc-uv.ts`,
+  `src/app/kintsugi-plate-glaze-uv.test.ts`, `src/app/kintsugi/glaze-library.ts`,
+  `src/app/kintsugi/scene.ts`, `docs/kintsugi-spec.md`,
+  `docs/toolcraft/agent-worklog.md`.
+- Verification: Targeted `kintsugi-plate-glaze-uv`. `npm run verify:quick`.
+  Agent-browser: Form → Plate, terrazzo, zoom on the lip crown.
+- Skipped checks: Full `npm run verify:perf` (post-first-working UV chart
+  assignment, not a workload complaint).
+- Risks: The remaining island mix is under the plate where arc and rho
+  disagree. Flipping the plate to see the underside join can still show a
+  blend ring.
+
+### Iteration - Plate inner lip keeps the well polar disc
+
+- Request: Soften the inner-lip 0/1 chip cut. Mixing charts did not change
+  the still; use one placement on the visible top instead.
+- Task type: Renderer / custom WebGL glaze UV (visual mismatch).
+- User-visible result: Form → Plate disc glazes keep the well polar disc
+  across the inner wall and bullnose so terrazzo chips continue over the
+  inner lip. Underside and foot stay the same rho disc. Outer standing wall
+  stays strip. Vase/mug walls stay cylindrical.
+- Source/reference checked: User plate terrazzo stills with chips sliced on
+  the inner lip; `islandMix` forcing rim to strip; prior polar-disc-on-rim
+  iteration that was later undone for AA.
+- Reference inputs: User-attached plate terrazzo stills at 140%/158% with
+  arrows on the inner lip.
+- Docs/contracts read: `docs/toolcraft/workflow.md`, `decision-contract.md`,
+  `core/runtime-boundary.md`, `core/performance.md`, `renderer-technique.md`,
+  `component-rules.md`, `acceptance-testing.md`, `performance.md`.
+- Contract rules applied: `canvas-no-app-ui`, `renderer-technique-inventory`,
+  `acceptance-product-observable`, `workflow-required`.
+- Decision: On polar plates, inner skin and rim bake island 0 (disc). Do
+  not switch at `innerJoinS`. Keep outer `outerLipJoinS` ramp. Do not put
+  the lip strip on the underside.
+- Alternatives rejected: Wider island mix (ghost, not continuity);
+  polar-continuing the strip to the foot (stretches the bottom); one rho
+  disc on vase/mug walls (smear).
+- State/output mapping: `vessel.form` plate + disc glaze → `uvAt` island
+  disc for inner and rim → shader samples the well chart on the visible top.
+- Files changed: `src/app/kintsugi/glaze-disc-uv.ts`,
+  `src/app/kintsugi-plate-glaze-uv.test.ts`, `src/app/kintsugi/glaze-library.ts`,
+  `src/app/kintsugi/scene.ts`, `docs/kintsugi-spec.md`,
+  `docs/toolcraft/agent-worklog.md`.
+- Verification: Targeted `kintsugi-plate-glaze-uv`. Agent-browser: Form →
+  Plate, terrazzo, zoom on the inner lip.
+- Skipped checks: Full `npm run verify:perf` (post-first-working UV island
+  assignment, not a workload complaint).
+- Risks: Chips can look slightly larger on the bullnose because rho barely
+  changes across that fillet. Outer-lip join remains.
+
+### Iteration - Plate inner-rim mix uses the baked island ramp
+
+- Request: The inner-rim join still looked 0/1; show the promised soft
+  mix without changing the rest of the glaze projection.
+- Task type: Renderer / custom WebGL glaze UV (visual mismatch).
+- User-visible result: Form → Plate disc glazes mix disc/strip across the
+  baked `aGlazeIsland` ramp on the inner crease. Vase/mug hard floor joins
+  stay a 1px antialiased step.
+- Source/reference checked: User terrazzo plate crop with arrows on the
+  inner lip; `glazeIslandTex` re-threshold at 0.5 via `fwidth`; baked
+  `islandMix` in `glaze-disc-uv.ts` that the shader was discarding.
+- Reference inputs: User-attached plate terrazzo still with a 0/1 rim
+  edge.
+- Docs/contracts read: `docs/toolcraft/workflow.md`, `decision-contract.md`,
+  `core/runtime-boundary.md`, `core/performance.md`, `renderer-technique.md`,
+  `component-rules.md`, `acceptance-testing.md`, `performance.md`.
+- Contract rules applied: `canvas-no-app-ui`, `renderer-technique-inventory`,
+  `acceptance-product-observable`, `workflow-required`.
+- Decision: Keep both UV charts and the existing island bake. Mix samples
+  with the interpolated island weight when `fwidth` is small (a real ramp).
+  Keep the previous 1px `fwidth` step when `fwidth` is large (binary
+  vase/mug joins). Do not move the join onto the rim or change unwrap UVs.
+- Alternatives rejected: Mixing UV coordinates (ghost/smear on the
+  bullnose); widening `islandBlendS` (eats into the well); using the ramp
+  mix on every form (haze on vase/mug floor rings); rim island override
+  (lip is already past both joins and is strip).
+- State/output mapping: disc glaze → unchanged disc/strip UVs + ramped
+  `aGlazeIsland` → `glazeIslandTex` uses `rampMix` on plate joins.
+- Files changed: `src/app/kintsugi/glaze-island-shader.ts`,
+  `src/app/kintsugi/glaze-disc-uv.ts`, `src/app/kintsugi/glaze-library.ts`,
+  `src/app/kintsugi/scene.ts`, `src/app/kintsugi-plate-glaze-uv.test.ts`,
+  `docs/kintsugi-spec.md`, `docs/toolcraft/agent-worklog.md`.
+- Verification: Targeted `kintsugi-plate-glaze-uv`. `npm run verify:quick`.
+  Agent-browser: Form → Plate, terrazzo, zoom on the inner rim.
+- Skipped checks: Full `npm run verify:perf` (post-first-working fragment
+  mix, not a workload complaint).
+- Risks: Mixing two charts over a visible band can ghost chips in that
+  ring. Chips still do not continue across the join.
+
+### Iteration - Antialias the plate inner-rim join
+
+- Request: The inner-rim seam was already there; apply the same antialias
+  as the underside join. Do not change anything else.
+- Task type: Renderer / custom WebGL glaze UV (visual mismatch).
+- User-visible result: Form → Plate disc glazes mix disc/strip across the
+  inner crease with the same `glazeIslandTex` blend as the underside join,
+  instead of a hard 0/1 cutoff on that ring.
+- Source/reference checked: User 140% terrazzo crop with arrows on the
+  inner rim; existing `fwidth` mix in `glaze-island-shader.ts`; binary
+  island bake that left the inner join unaalised when triangles did not
+  straddle 0/1.
+- Reference inputs: User-attached plate terrazzo still at 140%.
+- Docs/contracts read: `docs/toolcraft/workflow.md`, `decision-contract.md`,
+  `core/runtime-boundary.md`, `renderer-technique.md`, `component-rules.md`,
+  `acceptance-testing.md`.
+- Contract rules applied: `canvas-no-app-ui`, `renderer-technique-inventory`,
+  `acceptance-product-observable`, `workflow-required`.
+- Decision: Keep the two charts. Bake a smooth `islandMix` across
+  `innerJoinS` and `outerLipJoinS` so the existing fragment mix has a real
+  band on the inner lip, matching the underside.
+- Alternatives rejected: Polar-radius feather (bullnose seam); moving the
+  inner join off the rim (unwrap change); widening the shader window
+  globally.
+- State/output mapping: disc glaze → ramped `aGlazeIsland` at the inner
+  crease → `glazeIslandTex` mixes the two samples across that ring.
+- Files changed: `src/app/kintsugi/glaze-disc-uv.ts`,
+  `src/app/kintsugi-plate-glaze-uv.test.ts`, `src/app/kintsugi/scene.ts`,
+  `src/app/kintsugi/glaze-library.ts`, `docs/kintsugi-spec.md`,
+  `docs/toolcraft/agent-worklog.md`.
+- Verification: Targeted `kintsugi-plate-glaze-uv`. Agent-browser: Form →
+  Plate, terrazzo, zoom on the inner rim.
+- Skipped checks: Full `npm run verify:perf` (post-first-working island
+  ramp, not a workload complaint).
+- Risks: The join still exists; a wide mix can read as a faint haze on
+  terrazzo at extreme zoom.
+
+### Iteration - Plate inner rim keeps the polar disc
+
+- Request: There is still a circular seam at the top of the inner rim on
+  terrazzo at zoom. Was that present when the prior polar-feather revert
+  looked better?
+- Task type: Renderer / custom WebGL glaze UV (visual mismatch).
+- User-visible result: Form → Plate disc glazes keep one polar disc across
+  the well, inner cove, and bullnose. Chips are not cut on the inner rim
+  ring. The remaining chart join is under the outer standing wall.
+- Source/reference checked: User 140% terrazzo still with arrows on the
+  inner rim; prior revert worklog (join still existed; AA only); live
+  `innerJoinS` island switch in `glaze-disc-uv.ts`; plate inner knots
+  (cove Δr ≈ Δy, not a tall vertical wall).
+- Reference inputs: User-attached plate terrazzo crop at 140%.
+- Docs/contracts read: `docs/toolcraft/workflow.md`, `decision-contract.md`,
+  `core/runtime-boundary.md`, `core/performance.md`, `renderer-technique.md`,
+  `component-rules.md`, `acceptance-testing.md`, `performance.md`.
+- Contract rules applied: `canvas-no-app-ui`, `renderer-technique-inventory`,
+  `acceptance-product-observable`, `workflow-required`.
+- Decision: Yes, that inner-rim join was still there after the feather
+  revert; the earlier “better” pass only removed the bullnose polar-radius
+  mismatch. Keep world-rho disc on polar-plate inner and rim. Do not switch
+  islands at `innerJoinS`. Leave the cylindrical strip on vase/mug walls.
+- Alternatives rejected: Restoring the polar-radius feather (bullnose seam);
+  AA-only (chips still slice); a single rho disc on vase/mug walls (smear).
+- State/output mapping: plate + disc glaze → `uvAt` island disc for inner
+  and rim → shader samples the well chart over the visible top.
+- Files changed: `src/app/kintsugi/glaze-disc-uv.ts`,
+  `src/app/kintsugi-plate-glaze-uv.test.ts`, `src/app/kintsugi/scene.ts`,
+  `src/app/kintsugi/glaze-library.ts`, `docs/kintsugi-spec.md`,
+  `docs/toolcraft/agent-worklog.md`.
+- Verification: Targeted `kintsugi-plate-glaze-uv`. Agent-browser: Form →
+  Plate, terrazzo, zoom on the inner rim top.
+- Skipped checks: Full `npm run verify:perf` (post-first-working UV island
+  assignment, not a workload complaint).
+- Risks: Outer standing wall still has a strip join under the lip. A
+  lighting crease at the inner lip can remain even when chips continue.
+
+### Iteration - Restore plate polar charts; AA the join
+
+- Request: Undo the polar-radius feather; it put a visible seam on the top
+  of the rim. Soften the earlier underside join if possible without moving
+  the charts.
+- Task type: Renderer / custom WebGL glaze UV (visual mismatch).
+- User-visible result: Plate disc glazes use the previous well/lip unwrap
+  again (no rim-top seam from a shared polar radius). The remaining disc/
+  strip ring is a ~1px mix instead of a hard jagged cutoff.
+- Source/reference checked: User follow-up; prior terrazzo still with the
+  underside join; live marble/terrazzo after the feather (rim-top seam).
+- Reference inputs: User-attached plate terrazzo still; live app Form →
+  Plate after the previous polar-blend pass.
+- Docs/contracts read: `docs/toolcraft/workflow.md`, `decision-contract.md`,
+  `core/runtime-boundary.md`, `renderer-technique.md`, `acceptance-testing.md`.
+- Contract rules applied: `canvas-no-app-ui`, `renderer-technique-inventory`,
+  `acceptance-product-observable`, `workflow-required`.
+- Decision: Revert the shared/feathered polar radius and per-triangle island
+  unify. Keep two charts. Antialias `glazeIslandTex` with `fwidth` of the
+  interpolated island so only the join pixels mix the two samples.
+- Alternatives rejected: Keeping the feather (rim-top seam); triplanar;
+  widening the UV blend into the bullnose; leaving the hard `> 0.5` cut.
+- State/output mapping: disc glaze → baked disc/strip UVs + island →
+  `glazeIslandTex` mixes only where `fwidth(vGlazeIsland)` crosses 0.5.
+- Files changed: `src/app/kintsugi/glaze-disc-uv.ts`,
+  `src/app/kintsugi/glaze-island-shader.ts`,
+  `src/app/kintsugi-plate-glaze-uv.test.ts`, `src/app/kintsugi/scene.ts`,
+  `src/app/kintsugi/glaze-library.ts`, `docs/kintsugi-spec.md`,
+  `docs/toolcraft/agent-worklog.md`.
+- Verification: Targeted `kintsugi-plate-glaze-uv`. Agent-browser: Form →
+  Plate, terrazzo/marble/speckle, low orbit on the join and the rim top.
+- Skipped checks: Full `npm run verify:perf` (post-first-working shader AA,
+  not a workload complaint).
+- Risks: The join still exists; chips still do not continue across it. AA
+  only removes the stair-step. Mixing two charts in a 1px band can read as
+  a faint haze on terrazzo at extreme zoom.
+
+### Iteration - Plate disc glaze join no longer slices chips
+
+- Request: Flashing marble / terrazzo / speckled ceramic on the plate still
+  showed a circular seam under the rim; chips and veins were cut there.
+- Task type: Renderer / custom WebGL glaze UV (visual mismatch).
+- User-visible result: Disc glazes keep chips continuous across the plate
+  inner crease and outer lip ring. The join no longer reads as a sliced ring
+  when switching those materials.
+- Source/reference checked: User screenshot of terrazzo plate underside/inner
+  rim; `glaze-disc-uv.ts` polar strip vs rho disc; existing plate glaze UV
+  tests (`joinChartGap < 0.04` was still a visible chip cut).
+- Reference inputs: User-attached plate terrazzo still with arrows on the
+  rim ring; prior `.tmp-plate-review/glaze-*-low.png` / three-quarter stills.
+- Docs/contracts read: `docs/toolcraft/workflow.md`, `decision-contract.md`,
+  `core/runtime-boundary.md`, `core/performance.md`, `renderer-technique.md`,
+  `component-rules.md`, `acceptance-testing.md`, `performance.md`.
+- Contract rules applied: `canvas-no-app-ui`, `renderer-technique-inventory`,
+  `acceptance-product-observable`, `workflow-required`.
+- Decision: Keep the hybrid disc/strip charts. On polar plates, both UV
+  channels share one polar radius that feathers from rho-disc to meridian-arc
+  across the join, plus the vertex wobble offset, so marble veins and terrazzo
+  chips are the same texture neighborhood on both sides of the ring. Assign
+  one island per triangle soup face (strip wins when mixed). Unclamp disc
+  radius to the vertex rho.
+- Alternatives rejected: Matching UVs only on the join line (chips still
+  sliced because the two charts diverge immediately off the ring);
+  triplanar/object-space (ghosting, already rejected); shader-blend of two
+  disagreeing charts; moving the join later without unifying charts; a
+  single rho disc on the vertical lip (smears chips on the bullnose).
+- State/output mapping: `vessel.form` = plate + disc glaze (`glaze.preset`
+  marble/terrazzo/speckled-ceramic) → `createRadialGlazeDiscLookup` → baked
+  `uv` / `aGlazeStripUv` / `aGlazeIsland` → island shader samples one chart.
+- Files changed: `src/app/kintsugi/glaze-disc-uv.ts`,
+  `src/app/kintsugi-plate-glaze-uv.test.ts`, `src/app/kintsugi/scene.ts`,
+  `src/app/kintsugi/glaze-library.ts`, `docs/kintsugi-spec.md`,
+  `docs/toolcraft/agent-worklog.md`.
+- Verification: Targeted `kintsugi-plate-glaze-uv` (join gap < 0.008 at
+  several thetas; mixed faces share one island). `npm run verify:quick`.
+  Agent-browser: Form → Plate, flash marble/terrazzo/speckle, low orbit on
+  the inner rim/underside.
+- Skipped checks: Full `npm run verify:perf` (post-first-working UV bake
+  change, not a frame-cost or workload complaint).
+- Risks: Fracture triangles that span well-to-lip in one face would take the
+  strip island; the lathe grid keeps those rings adjacent. Vase/mug keep the
+  cylindrical strip and are unchanged except soup-level island unify.
+
+### Iteration - Plate inner crest no longer folds under the rim
+
+- Request: Repair the lathe plate so the front inner rim is one ceramic wall,
+  matching the Blender mesh, without a doubled lip or overlapping bands.
+- Task type: Renderer / custom WebGL vessel geometry (visual mismatch).
+- User-visible result: Form → Plate inner lip is one crest. The inner skin
+  stops at the Blender inner edge; the Hermite rim owns the remaining bullnose.
+- Source/reference checked: Blender Plate (Catmull-Clark levels 2/3);
+  subdivided Y=0 meridian; `plateInner` knots in `vessel-lathe.ts`.
+- Reference inputs: Blender MCP Plate mesh; `.tmp-plate-review/plate-lip-zoom.png`
+  and later plate lip stills; `docs/kintsugi/references/vessels/plate/*`.
+- Docs/contracts read: `docs/toolcraft/workflow.md`, `decision-contract.md`,
+  `core/runtime-boundary.md`, `renderer-technique.md`, `performance.md`,
+  `acceptance-testing.md`.
+- Contract rules applied: `canvas-no-app-ui`, `renderer-technique-inventory`,
+  `acceptance-product-observable`, `workflow-required`.
+- Decision: The last `plateInner` knots reversed radius along the lip top
+  (r 0.979 → 0.961) and stacked under `createRim`. Truncate inner at Blender
+  r=0.98039, y=0.16522. Use a backward tangent at s=1 so inner normals stay
+  sky-facing. Pin meridian rings on the outer bullnose after the inner fold
+  no longer attracts them. Recompute shard/seam bounds; do not average
+  `computeVertexNormals` across glaze/bisque groups.
+- Alternatives rejected: Depth bias / polygon offset; hiding the strip in
+  materials; smoothing the whole plate; changing gold/fracture paths.
+- State/output mapping: `vessel.form` = plate → `plateInner` knots → lathe
+  skins + rim strip → fracture BufferGeometry → WebGL inner lip.
+- Files changed: `src/app/kintsugi/vessel-lathe.ts`,
+  `src/app/kintsugi/vessel-meridian.ts`, `src/app/kintsugi/scene.ts`,
+  `src/app/kintsugi-plate-profile.test.ts`, `docs/toolcraft/agent-worklog.md`.
+- Verification: Targeted `kintsugi-plate-profile` / glaze-uv / interior-lighting
+  tests; Playwright stills of Form → Plate; Blender meridian comparison.
+  Inner s=1 and rim t=1 normals agree (dot ~1); inner r is monotonic to the
+  crest; no inner/outer radius crossing.
+- Skipped checks: Full `npm run verify:perf` (post-first-working geometry
+  repair, not a workload change). `npm run verify:quick` if the local test
+  gate is run for this pass.
+- Risks: Inner crest sits 0.00056 below outer height (Blender inner arrival).
+  Hermite rim still closes that gap. Mug/vase share `referenceNormal`.
+
+### Iteration - Pin inner lip to a mesh ring
+
+- Request: Blender is connected; remove the inner-lip seam and keep the
+  intended lip edge. Prior outline rounding changed nothing.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Plate inner lip is the same Blender corner, as a
+  clean circular edge, not a perforated zigzag.
+- Source/reference checked: Open Blender object `Plate` (subdiv 2/3, 12,802
+  eval verts, no crease weights); inner-lip normal turn at r ≈ 0.92–0.94;
+  fracture quad fan triangulation.
+- Reference inputs: Live Blender Plate; user stills of the perforated inner
+  lip in the app.
+- Docs/contracts read: AGENTS.md, workflow.md, systematic-debugging.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `workflow-required`.
+- Decision: Restore Blender inner-lip knots. Cluster and pin three meridian
+  rings onto that corner so it is a real edge loop. Do not round the lip away.
+- Alternatives rejected: Softening the Blender corner; more theta on a fold
+  that sits between rings; importing the triangle mesh.
+- State/output mapping: `vessel.form` = plate → pinned `meridianFromGrid` →
+  fracture rings → WebGL inner lip loop.
+- Files changed: src/app/kintsugi/vessel-meridian.ts,
+  src/app/kintsugi/vessel-lathe.ts, src/app/kintsugi/vessel-profile.ts,
+  src/app/kintsugi/fracture.ts, src/app/kintsugi-plate-profile.test.ts,
+  docs/kintsugi-spec.md, docs/toolcraft/agent-worklog.md.
+- Verification: plate-profile (9) and kintsugi product acceptance tests.
+- Skipped checks: full `verify:perf` (post-first-working; ring count unchanged).
+- Risks: A very tight highlight can still show the 400-gon circle; that is the
+  lip edge, not the old stitch.
+
+### Iteration - Plate inner-lip cove, not a fold
+
+- Request: Rebuild the inner-lip fold so the crease is gone, after more
+  segments only made a finer perforated line.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Plate inner lip is a round cove from brim into
+  the standing rim, not a sharp fold with a stitched shadow.
+- Source/reference checked: User still of the marble plate at 170% with a red
+  arrow on the perforated inner lip; prior theta pass; plate inner knots.
+- Reference inputs: Chat still of Form → Plate (marble, inner-lip arrow).
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, component-rules.md,
+  renderer-technique.md, performance.md, acceptance-testing.md,
+  systematic-debugging, writing-plans.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Replace the inner-lip outline with a round cove (radius 0.036)
+  tangent to the brim and inner wall. Keep plate theta at 400. Do not add more
+  segments on a sharp fold.
+- Alternatives rejected: Another theta increase; importing the Blender mesh
+  (breaks (θ, s) fracture); leaving the fold and hoping shading hides it.
+- State/output mapping: `vessel.form` = plate → rounded `plateInner` lip knots
+  → lathe mesh → WebGL inner lip.
+- Files changed: src/app/kintsugi/vessel-lathe.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: plate-profile (9) and kintsugi product acceptance tests.
+- Skipped checks: full `verify:perf` (post-first-working silhouette; no new
+  strike workload). Agent-browser screenshot unavailable in this session.
+- Risks: Cove is slightly rounder than the sampled Blender corner; extreme zoom
+  can still show grid chords on a tight highlight.
+
+### Iteration - Plate inner-lip theta tessellation
+
+- Request: Remove the jagged inner lip crease on Form → Plate. The defect is
+  geometry, not glaze projection.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Plate inner lip (floor/brim into the standing
+  rim) reads as a smooth circular crease at zoom, not a run of straight chords.
+- Source/reference checked: User-annotated close-up of the live plate inner
+  lip (red stroke on the faceted ring); `fractureThetaSegments` 200; plate
+  meridian packing on s ≥ 0.86.
+- Reference inputs: Chat still of the plate at 180% zoom with the inner lip
+  traced in red.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, component-rules.md,
+  renderer-technique.md, performance.md, acceptance-testing.md,
+  systematic-debugging, writing-plans, threejs-geometry.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Plate-only `thetaSegments` 400 (bowl stays 200). Extra meridian
+  weight on the inner bullnose (s 0.88–0.97) and denser inner knots across the
+  fillet so Hermite does not chord-cut that crease. UV unwrap unchanged.
+- Alternatives rejected: Raising shared theta for the bowl (workload, pole
+  gold); blaming glaze hybrid unwrap; importing the Blender triangle mesh.
+- State/output mapping: `vessel.form` = plate → `metrics.thetaSegments` +
+  `meridianFromGrid` → fracture grid → WebGL inner lip.
+- Files changed: src/app/kintsugi/vessel-profile.ts,
+  src/app/kintsugi/vessel-lathe.ts, src/app/kintsugi/vessel-meridian.ts,
+  src/app/kintsugi/fracture.ts, src/app/kintsugi-plate-profile.test.ts,
+  docs/kintsugi-spec.md, docs/toolcraft/agent-worklog.md.
+- Verification: plate-profile (9) and kintsugi product acceptance tests;
+  agent-browser Form → Plate zoomed on the inner lip.
+- Skipped checks: full `verify:perf` (post-first-working quality pass; plate
+  strike rebuild is heavier but not a user performance complaint). `verify:quick`
+  if line-budget failures remain in fracture/scene/seams.
+- Risks: Plate fracture rebuild costs more vertices; a still-sharp crease can
+  show faint chords at extreme zoom.
+
+### Iteration - Well gold rule for later forms
+
+- Request: Record the plate well approach so vase and mug reuse it.
+- Task type: Project rule (Tier 0).
+- User-visible result: No runtime change. Agents editing kintsugi seam/vessel
+  code get the well-gold rule: bowl-from-above is the look; no flat decal; no
+  ribbed well walls; lip walls stay.
+- Source/reference checked: Settled plate well (bowl cap, no well walls);
+  existing `.cursor/rules/vessel-interior-lighting.mdc` pattern.
+- Reference inputs: Chat stills of bowl-from-above vs plate ridge; live plate
+  after wall skip.
+- Docs/contracts read: AGENTS.md, workflow.md, create-rule skill.
+- Contract rules applied: `workflow-required`.
+- Decision: Add `.cursor/rules/kintsugi-well-gold.mdc` on `src/app/kintsugi/**`.
+- Alternatives rejected: Encoding this only in worklog prose; skipping walls on
+  every form including the bowl.
+- State/output mapping: Rule applies when kintsugi seam/vessel files are in
+  context; vase/mug still use current code until that pass.
+- Files changed: .cursor/rules/kintsugi-well-gold.mdc,
+  docs/toolcraft/agent-worklog.md.
+- Verification: none (docs/rule only).
+- Skipped checks: tests, browser, `verify:perf` (no renderer change).
+- Risks: Vase/mug still emit well walls today (`poleSampling: cap`). The next
+  form pass should apply the well skip if a floor view shows ribs.
+
+### Iteration - Plate well has the bowl cap, not wall ribs
+
+
+- Request: Restoring the bowl fill put the corrugated ridge back on the plate
+  well. Bowl from above is still the target: round gold in the crack, not a
+  ribbed box and not a flat sticker.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Plate well gold is the same rounded cap as the
+  bowl. Crack-fill walls are omitted on the well (they were the stacked ribs).
+  Walls still close the lip. Bowl walls unchanged.
+- Source/reference checked: User top-down bowl still vs plate ridge still
+  (ribbed sides); `buildCrackFill` on disc wells.
+- Reference inputs: Chat stills of bowl-from-above and plate ridge annotation.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  renderer-technique.md, systematic-debugging, writing-plans.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Keep shared `capDisp` on the plate. Skip fill-run picks with
+  `s < 0.82` on disc vessels so well gold has no side walls.
+- Alternatives rejected: Flattening the cap again; skipping all plate walls
+  (rim notch); calling the bowl bump a ridge.
+- State/output mapping: `vessel.form` = plate → bowl cap on the well, walls
+  only near the lip → WebGL.
+- Files changed: src/app/kintsugi/seams.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/toolcraft/agent-worklog.md.
+- Verification: plate-profile and kintsugi product unit tests.
+- Skipped checks: full `verify:perf`; `verify:quick` (pre-existing line budgets).
+- Risks: A grazing look into an open well crack can show a thin slot without
+  walls. The cap is still slightly proud, like the bowl.
+
+### Iteration - Plate gold is the bowl bead again
+
+
+- Request: Plate repair must look like the bowl from above: gold in the crack,
+  not a flat sticker and not a ribbed box. Top-down bowl still is the target.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Plate uses the same raised fill as Form → Bowl
+  (channel tent, crack-fill walls, mesh normals). No disc-only zero height,
+  fake normal roll, skipped walls, or extra polygon offset.
+- Source/reference checked: User top-down bowl still (no ridge); prior plate
+  ridge still was the discarded disc path, not "looking down."
+- Reference inputs: Chat still looking straight down into the repaired bowl.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  core/runtime-boundary.md, renderer-technique.md, component-rules.md,
+  systematic-debugging, writing-plans, threejs-fundamentals, threejs-geometry,
+  threejs-shaders, threejs-textures, threejs-animation.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Delete the disc `inlay` branch in `buildSeamGeometry`. Shared
+  `capDisp`, `goldFill` 1.1, `buildCrackFill`, and bowl polygon offset.
+- Alternatives rejected: Keeping the flush decal; another plate-only height
+  rule; treating top-down as a reason to flatten gold.
+- State/output mapping: `vessel.form` plate or bowl → same `buildSeamGeometry`
+  bead → WebGL gold.
+- Files changed: src/app/kintsugi/seams.ts, src/app/kintsugi/scene.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/toolcraft/agent-worklog.md.
+- Verification: plate-profile and kintsugi product unit tests.
+- Skipped checks: full `verify:perf` (same tessellation as bowl seams).
+  `verify:quick` (pre-existing line budgets on fracture/scene/seams).
+- Risks: Plate lathe rings can still texture wall sides if a seam is viewed
+  grazing; that is the same wall builder as the bowl, not a second gold model.
+
+### Iteration - Plate gold walls were the ridge
+
+
+- Request: Live plate gold is a raised, lathe-ribbed ridge; stop treating that
+  as a shading read.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Plate repair gold sits on the glaze. No crack-fill
+  side walls in the well, so the vein is not a proud corrugated box. Bowl bead
+  and walls unchanged.
+- Source/reference checked: User-annotated still (red "Ridge" arrow on a gold
+  run with stacked horizontal ribs); `buildCrackFill` still ran for disc vessels
+  after cap displacement was zeroed.
+- Reference inputs: Chat still of the live plate well, arrow on the raised gold.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  core/runtime-boundary.md, core/performance.md, renderer-technique.md,
+  performance.md, component-rules.md, acceptance-testing.md,
+  systematic-debugging, writing-plans.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Skip `buildCrackFill` when `poleSampling` is disc. Keep flush
+  `capDisp` and ceramic-relative normal roll on the face grid. Bowl still
+  closes the bead with walls.
+- Alternatives rejected: Calling the still a highlight; keeping walls "under"
+  the cap (on a shallow well they are the visible rib); another tent/sink
+  heightfield (two triangles still roof).
+- State/output mapping: `vessel.form` = plate → `inlay` → face gold only →
+  WebGL; bowl → bead + walls.
+- Files changed: src/app/kintsugi/seams.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/toolcraft/agent-worklog.md.
+- Verification: plate-profile and kintsugi product unit tests (38 passed).
+- Skipped checks: full `verify:perf` (post-first-working visual fix; fewer
+  plate vertices). `verify:quick` (pre-existing line budgets on
+  fracture/scene/seams).
+- Risks: A plate rim viewed from the side can show a thin open slot without
+  walls. Face gold can still chord a steep lathe step if the (θ, s) grid is
+  coarser than the meridian.
+
 ### Iteration - Inner well faces ceiling lights
 
 - Request: Key/Fill at 100–300% only lit the outer wall/foot. The well stayed
-  black from a three-quarter view into the bowl.
+  black from a three-quarter view into plate and bowl.
 - Task type: Renderer geometry / visual mismatch (Tier 3).
-- User-visible result: Looking into the bowl, the glaze floor and inner wall
+- User-visible result: Looking into a vessel, the glaze floor and inner wall
   take overhead Key/Fill. The well brightens in the glaze color, not only a
   rim sparkle.
+- Source/reference checked: User stills of plate/bowl at 3/4 with Key or Fill
+  maxed; inner skins emitted with reversed fans in fracture.ts; glaze
+  DoubleSide; studio key/fill at y = 5.2.
+- Reference inputs: Chat stills of dark wells and lit outer rings.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  core/runtime-boundary.md, component-rules.md, renderer-technique.md,
+  systematic-debugging, writing-plans, create-rule.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
 - Decision: Orient each glaze triangle so its winding matches the authored
   clay-front normal (`pushOrientedTriangle`). Inner well faces the sky when
   looking in; outer stays front-facing from outside. Two-sided shading no
   longer flips the well toward the table.
 - Alternatives rejected: Moving Key/Fill under the vessel; treating the black
-  well as only a mirror or dark glaze.
+  well as only a mirror or dark glaze; splitting inner/outer materials.
+- State/output mapping: intact inner skin triangles → winding agrees with
+  inward/up normals → WebGL Key/Fill reach the well from 3/4.
 - Files changed: src/app/kintsugi/fracture.ts,
   src/app/kintsugi-vessel-interior-lighting.test.ts,
   .cursor/rules/vessel-interior-lighting.mdc,
   docs/toolcraft/agent-worklog.md.
-- Verification: interior-lighting unit test on the committed bowl mesh.
-- Skipped checks: full `verify:perf` (facing/winding only). New vessel forms
-  left uncommitted.
+- Verification: interior-lighting unit test for bowl/plate/vase/mug;
+  plate-profile, acceptance, and performance product tests.
+- Skipped checks: full `verify:perf` (not a workload/viewport change);
+  `verify:quick` (pre-existing line budgets on fracture/scene/seams).
+- Risks: Outer skins were already lighting; keep their winding. Mug handle
+  inner uses the same order as outer.
+
+### Iteration - Flush plate gold, no tent or walls
+
+- Request: Plate gold still had a roof-like ridge; some seams split into two
+  gold lines with a dark slot; the well could still show a hole.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Plate repair paints gold flush on the glaze with
+  rounded shading across the vein. No peaked mesh, no crack-fill walls from
+  above. Center stays covered. Bowl bead and walls unchanged.
+- Source/reference checked: User stills (ridge arrows, split gold "WTF", dark
+  well); prior tent/sink/wall passes.
+- Reference inputs: Chat stills of the live plate with ridge and split-seam
+  annotations.
+- Docs/contracts read: AGENTS.md, workflow.md, systematic-debugging,
+  renderer-technique.md, writing-plans.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Disc gold displacement is zero. Shade with a field-gradient roll
+  instead of a two-triangle tent. Widen disc gold fill to 1.25 so the cap
+  covers the shard gap. Keep crack-fill walls under that cap so the rim
+  notch stays closed. Stronger polygon offset on disc to avoid z-fight holes.
+- Alternatives rejected: Another sunk/circular tent (still a roof, and walls
+  read as two strips); matching bowl relief on the well.
+- State/output mapping: `vessel.form` = plate → `poleSampling: disc` → flush
+  `capDisp` + analytic normals, no `buildCrackFill` → WebGL gold.
+- Files changed: src/app/kintsugi/seams.ts, src/app/kintsugi/scene.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/toolcraft/agent-worklog.md.
+- Verification: plate/product unit tests; agent-browser Form → Plate
+  strike/repair on http://127.0.0.1:3002/.
+- Skipped checks: full `verify:perf`; `verify:quick` (pre-existing line
+  budgets on fracture/scene/seams).
+- Risks: Plate gold is a filled crack with shading roundness, not a proud bowl
+  bead. A rim viewed from the side can show a thin open slot without walls.
+
+### Iteration - Bowl polar copy, plate fill gold
+
+
+- Request: Plate gold still showed a sharp centerline ridge. Plate seam
+  experiments had changed how the bowl breaks. Restore bowl-style center
+  breaking without reopening a hole in the plate well, then give plate gold
+  dimension without the peaked bump.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Bowl foot cracks use the original three-ring center
+  copy. Plate and bowl both keep a closed well (pole fan, no ceramic hole).
+  Plate gold sits in the crack as a round fill; bowl gold stays the side-view
+  bead.
+- Source/reference checked: HEAD `buildFracture` polar copy (`j < 3` from ring
+  3); live plate ridge vs bowl bead; agreed split (shared center vs plate-only
+  gold top).
+- Reference inputs: Chat stills of plate gold ridges and bowl fracture; prior
+  plate pole-hole stills.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  performance.md, component-rules.md, acceptance-testing.md, writing-plans,
+  systematic-debugging, browser, threejs-geometry.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Revert polar ownership to the bowl's three-ring copy for every
+  form. Keep the shared pole fan and un-retreated pole so the plate center
+  stays covered. On disc vessels only, replace the smoothstep tent with a
+  circular fill sunk in the channel and roll face normals toward the glaze.
+- Alternatives rejected: Expanding the polar band in `s` (that rewrote the
+  bowl foot); skipping the pole fan (that opened the well hole); matching plate
+  gold height to the bowl bead (that is the ridge from above); flush-decal gold
+  (no dimension).
+- State/output mapping: `vessel.form` → `poleSampling` cap vs disc → shared
+  `buildFracture` pole fan + 3-ring copy → disc-only `capDisp` in
+  `buildSeamGeometry` → WebGL shards and gold.
+- Files changed: src/app/kintsugi/fracture.ts, src/app/kintsugi/seams.ts,
+  src/app/kintsugi/vessel-profile.ts, src/app/kintsugi-plate-profile.test.ts,
+  docs/toolcraft/agent-worklog.md.
+- Verification: `npx vitest run src/app/kintsugi-plate-profile.test.ts
+  src/app/kintsugi-acceptance-product.test.ts` — 38 passed. Agent-browser
+  strike/repair on the running app for Form → Bowl and Form → Plate.
+- Skipped checks: full `verify:perf` (post-first-working visual fix; no new
+  tessellation). `verify:quick` blocked by pre-existing line budgets on
+  fracture.ts, scene.ts, seams.ts, and kintsugi-acceptance-product.test.ts.
+- Risks: A plate crack that misses the exact axis by more than three mesh
+  rings may end short of the pole (ceramic still covers the center). A round
+  fill can still pick up a soft specular band from above; it should not read
+  as a folded ridge.
 
 ### Iteration - Overhead key, fill, and softbox
 
-- Request: Key, fill, and softbox were lighting outsides and undersides; move
-  the rig over the objects so light comes from above.
+- Request: Key, fill, and softbox were lighting outsides and undersides of
+  every vessel; on the plate the softbox only hit the inner rim wall. Move the
+  rig over the objects so light comes from above.
 - Task type: Renderer visual mismatch (Tier 3).
 - User-visible result: Key and fill share height 5.2 and sit ~1.2 off center,
-  aimed at the origin. Softbox panels are ceiling slabs over the vessel.
-- Decision: Extract studio positions into `studio-rig.ts`. Move key to
-  `(0.9, 5.2, 0.8)` and fill to `(-0.9, 5.2, -0.7)`. Replace wall softboxes
-  with horizontal panels at y ≥ 5. Bake the first environment from the current
-  Lighting slider values so Softbox 120% is live on load.
-- Alternatives rejected: Leaving fill as a low side rake; keeping wall cards.
+  aimed at the origin. Softbox panels are ceiling slabs over the vessel (key
+  panel offset ~1.2, not ~3.5). Fill is no longer a low side rake.
+- Source/reference checked: Live plate stills (softbox on far inner rim, not
+  the well); studio positions in stage.ts; agreed rig (aim origin, pull in
+  and up, fill matches key, softbox overhead).
+- Reference inputs: Chat stills of plate/bowl/vase lighting from above and
+  below; plate softbox at 88% and 200% hitting the inner rim wall.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  performance.md, component-rules.md, acceptance-testing.md, writing-plans,
+  threejs-lighting.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Keep directional aim at `(0,0,0)`. Move key to `(0.9, 5.2, 0.8)`
+  and fill to `(-0.9, 5.2, -0.7)`. Replace wall softboxes with horizontal
+  panels at y ≥ 5, offset < 1.5. Cove fade stays bright-above / dark-below.
+- Alternatives rejected: Aiming at vessel center (directional rays only change
+  slant slightly); leaving fill lower; keeping the key softbox at offset 3.5.
+- State/output mapping: Lighting Key / Fill set directional intensity; Softbox
+  / Ambient dome rebake `createStudioEnvironment` with the new ceiling panels
+  → `scene.environment` → glaze/bisque.
 - Files changed: src/app/kintsugi/studio-rig.ts, src/app/kintsugi/stage.ts,
-  src/app/kintsugi/scene.ts, src/app/kintsugi-studio-cove.test.ts,
-  docs/toolcraft/agent-worklog.md.
-- Verification: studio cove unit tests. Geometry / vessel-form work left
-  uncommitted.
-- Skipped checks: full `verify:perf` (same light count, positions only).
-
-### Iteration - Cove sky painted above the vessels
-
-- Request: Undersides were brighter than the tops; restore top-down studio cove.
-- Task type: Renderer visual mismatch (Tier 3).
-- User-visible result: The baked lighting room is bright overhead and dim under
-  the table.
-- Decision: Reverse the cove fade so stop 0 (floor) is lifted grey and stop 1
-  (zenith) is HDR white.
-- Alternatives rejected: Rotating the capture ball; moving key/fill under the
-  models.
-- Files changed: src/app/kintsugi/stage.ts,
   src/app/kintsugi-studio-cove.test.ts, docs/toolcraft/agent-worklog.md.
-- Verification: studio cove unit test.
-- Skipped checks: full `verify:perf` (fade order only).
+- Verification: studio cove unit tests passed. `check-toolcraft-code-health`
+  still fails on pre-existing fracture/scene/seams/acceptance-product line
+  budgets; stage.ts is under 700 after extracting studio-rig.ts. Dev server
+  HMR picked up the rig. No agent-browser MCP in this session.
+- Skipped checks: full `verify:perf` (post-first-working; same light count and
+  rebake path, positions only). Full `verify:quick` blocked by those
+  pre-existing line budgets.
+- Risks: Overhead key can flatten side modeling on the vase/mug; gold env still
+  has underside glints on purpose. Follow-up: constructor used to bake the
+  room at 100% while the slider showed 120%, so the first 1% drag was the
+  first real rebake; ceiling panels were also too large and drowned key/fill.
+
+### Iteration - Close plate pole, match bowl gold
+
+- Request: Plate seams still did not look or pour like the bowl; the last pass
+  left a hole in the well instead of fixing that.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Plate keeps a closed ceramic well. Gold is the
+  same raised bead and network pour as the bowl. The inner and outer rim no
+  longer pinch to a knife edge, so a crack can cap at the lip.
+- Source/reference checked: Live plate stills (center hole, rim gap, gold
+  veins) versus the bowl's closed pole and bead; plate lathe knots at s = 1.
+- Reference inputs: Chat stills of the cracked plate (center hole from above,
+  jagged rim from below) and the bowl seam target.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  component-rules.md, performance.md, acceptance-testing.md,
+  systematic-debugging, writing-plans, threejs-webgl, threejs-geometry,
+  threejs-shaders.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Restore the bowl pole fan on disc vessels (do not skip rings to
+  r ≈ 0.028). Keep the pole vertex un-retreated so the well stays covered.
+  Separate plate inner/outer at s = 1 by ~0.024 radius so the Hermite lip has
+  area. Keep shared seam relief, crack-fill walls, and disc gravity scaling so
+  the pour follows network distance like the bowl follows the wall.
+- Alternatives rejected: Leaving a ceramic hole for gold to fill (gold is a
+  vein, so the well showed background); flush-decal plate gold (flat vs the
+  bowl bead); retreating the shared pole off-axis (opens a star-shaped void
+  gold may not cover).
+- State/output mapping: `vessel.form` = plate → lathe lip + pole fan shards →
+  `buildSeamGeometry` bowl bead + disc pour timing → WebGL.
+- Files changed: src/app/kintsugi/fracture.ts, src/app/kintsugi/vessel-lathe.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/toolcraft/agent-worklog.md.
+- Verification: plate profile unit tests; targeted kintsugi product tests;
+  Playwright strike/repair of Form → Plate on http://127.0.0.1:3002/.
+- Skipped checks: full `verify:perf` (post-first-working visual fix; no new
+  tessellation budget). `verify:quick` skipped this pass for the same reason
+  plus prior line-budget risk in fracture.ts; product tests passed.
+- Risks: A crack that exits the rim can still flash a notch if gold walls lag
+  the lip cut; a seam through the flat pole can still flicker at grazing
+  angles because many shards share the axis vertex.
+
+### Iteration - Restore plate bead, open disc pole
+
+- Request: Plate gold looked flat versus the bowl, and the center flickered
+  when a seam ran through the pole.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Plate repair uses the same raised gold bead as the
+  bowl. A seam through the plate center no longer stacks every shard on one
+  axis vertex; gold fills the opened hole.
+- Source/reference checked: User stills of flat plate gold, pole flicker, and
+  bowl seams for the target bead.
+- Reference inputs: Chat stills of the live plate (flat veins, pole arrow) and
+  the bowl (dimensional gold).
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  component-rules.md, performance.md, acceptance-testing.md,
+  systematic-debugging, writing-plans.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Revert the flush-decal plate path so gold is the same raised bead
+  as the bowl. On disc vessels, skip the ceramic pole fan and start the shard
+  mesh at a ring ~0.028 from the axis; gold still runs to the center and fills
+  the hole. Bowl keeps a welded axis pole.
+- Alternatives rejected: Keeping flush gold (no bead); welding disc poles like
+  the bowl (that was the flicker); retreating the pole vertex off-axis (ring 1
+  is closer than the gap, so the fan inverted).
+- State/output mapping: `vessel.form` = plate → bowl bead + ceramic hole at the
+  disc pole filled by gold → WebGL shards and gold; bowl form unchanged.
+- Files changed: src/app/kintsugi/seams.ts, src/app/kintsugi/scene.ts,
+  src/app/kintsugi/fracture.ts, src/app/kintsugi-plate-profile.test.ts,
+  docs/toolcraft/agent-worklog.md.
+- Verification: plate profile unit tests; targeted kintsugi product tests.
+- Skipped checks: full `verify:perf` (post-first-working visual fix).
+  `verify:quick` if line-budget failures remain in fracture/scene/seams.
+- Risks: If gold misses the disc hole a small ceramic well can show; if the
+  hole is too small the pole can still flicker.
+
+### Iteration - Plate seams as flush decals
+
+- Request: Remove the remaining sharp ridge where plate gold meets ceramic.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Plate repair paints gold onto the glaze instead of
+  raising a heightfield, so the join no longer catches a geometric lip.
+- Source/reference checked: User-annotated plate still (red arrows along the
+  gold/ceramic join on well and rim); prior heightfield/inlay/normal-roll passes
+  in seams.ts and the gold shader.
+- Reference inputs: Chat still of the live plate with five arrows on the ridge.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  component-rules.md, performance.md, acceptance-testing.md,
+  systematic-debugging, writing-plans, threejs-geometry, threejs-webgl,
+  threejs-shaders.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: On disc vessels, face gold displacement is zero and face normals
+  match the ceramic. Crack-fill walls are omitted (their vertical sides were
+  the remaining square ridge). Disable the face-on coverage normal roll and
+  deepen polygon offset so the coplanar decal does not z-fight. Bowl keeps
+  the displaced bead, walls, and edge roll.
+- Alternatives rejected: Another relief/inlay/baseSink tweak (veins are one or
+  two triangles across, so any height interpolates into a cliff); keeping the
+  face-on normal roll; keeping plate crack-fill walls (square sides on a
+  shallow well).
+- State/output mapping: `vessel.form` = plate → flush face gold + uFlushSeam →
+  WebGL seams; bowl form keeps displaced bead + edge roll.
+- Files changed: src/app/kintsugi/seams.ts, src/app/kintsugi/scene.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/toolcraft/agent-worklog.md.
+- Verification: plate profile unit tests; targeted kintsugi product tests;
+  agent-browser Form → Plate strike/repair on the running app.
+- Skipped checks: full `verify:perf` (post-first-working visual fix; no new
+  tessellation). `verify:quick` if line-budget failures remain in
+  fracture/scene/seams.
+- Risks: Plate gold reads as a filled crack / inlay rather than a proud bowl
+  bead. A hard material edge remains; it should not catch a geometric highlight.
 
 ### Iteration 13 - Dark theme only
 
@@ -730,3 +1923,767 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
   explicit user decision; complete them before treating the app as certified.
 - Risk: Software-WebGL frame timings sit close to the 120 ms frame-gap cap;
   re-measure after any lighting or material change.
+
+### Iteration - Procedural vessel presets (plate, vase, mug)
+
+- Request: Add curated vessel presets from the photos in
+  `docs/kintsugi/references/vessels` (plate, vase, mug) using procedural lathe
+  profiles, not imported GLBs. Mug handle should fracture when clicked or when a
+  seam reaches it. Existing glaze presets must apply to every form.
+- Task type: Schema + renderer geometry (Tier 3).
+- User-visible result: A Vessel Form picker (Bowl, Plate, Vase, Mug). Plate is a
+  shallow dinner plate with a short rim and foot ring. Vase is a tall meiping with
+  high shoulders and a short flared neck. Mug is a tapered cup with a thick C
+  handle. Switching form resets break history. Glazes still swap as materials.
+- Source/reference checked: Top/bottom/side/three-quarter photos under
+  `docs/kintsugi/references/vessels/{mug,plate,vase}/`.
+- Reference inputs: Those stills as silhouette authority; handle fracture rule
+  from the user (click or natural seam).
+- Docs/contracts read: AGENTS.md, workflow.md, runtime-boundary.md,
+  assembly-workflow.md, control-selection.md, layout.md, schema-reference.md,
+  renderer-technique.md, component-rules.md.
+- Contract rules applied: `controls-section-inventory-required`,
+  `controls-product-coverage`, `imagePicker` for visual form choice,
+  `canvas-no-app-ui`, fracture rebuild invalidation on `vessel.form`.
+- Decision: Procedural lathe presets (same `VesselSurfaces` API as the bowl) plus
+  a mug handle chart that shares Voronoi ownership so cracks can enter the handle.
+  Rejected bundling GLBs because fracture is parametric.
+- Alternatives rejected: GLB mesh import; segmented labels without swatches;
+  mug as body-only with a non-fracturing handle.
+- State/output mapping: `vessel.form` → `readKintsugiSettings.vesselPreset` →
+  `KintsugiSceneManager.setVesselPreset` → `createVesselSurfaces` → fracture/seams
+  rebuild; `vessel.glaze` unchanged.
+- Files changed: src/app/kintsugi/vessel-library.ts, vessel-lathe.ts,
+  vessel-profile.ts, fracture.ts, seams.ts, scene.ts, kintsugi-values.ts,
+  kintsugi-canvas.tsx, app-schema.ts, app-acceptance-data.ts,
+  app-performance.ts, app-performance-pipeline.ts, product tests,
+  docs/kintsugi-spec.md, public/vessels/*.
+- Verification: targeted unit tests plus `verify:quick` (see below).
+- Skipped checks: full `verify:perf` (post-first-working feature loop; vessel
+  picker is a one-shot rebuild, not a drag workload). Targeted perf scenario
+  `perf-vessel-form-change` added.
+- Risks: mug handle gold uses a second field grid and may be denser than the
+  body; handle/body crack stitching at the attachment is 3D-nearest-cell, not a
+  shared mesh seam.
+
+### Iteration - Plate lathe traced from reference stills
+
+- Request: Match the plate form to the photos in
+  `docs/kintsugi/references/vessels/plate` exactly, starting with this vessel
+  before vase and mug.
+- Task type: Renderer geometry (Tier 3).
+- User-visible result: Form → Plate is a low saucer with a cup well at ~0.60
+  radius, a flat brim, a raised lip, a nearly vertical outer wall, and a foot
+  ring at ~0.51 radius. Height is ~0.11 of the rim radius. No handmade wobble.
+- Source/reference checked: plate top/bottom/side/three-quarter stills.
+- Reference inputs: Those five stills. Side bbox height is foreshortened disk,
+  not thickness; equatorial edge span and bottom-view foot ring supplied the
+  silhouette.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, component-rules.md, renderer-technique.md,
+  acceptance-testing.md, performance.md.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`.
+- Decision: Rebuild plate knots from measured radii/height. Keep the shared
+  lathe + fracture API. Rejected treating the full side-photo bbox as vessel
+  height (that is a ~5° disk projection).
+- Alternatives rejected: Imported mesh; keeping the previous rising-dish
+  silhouette; copying the mug/vase in the same pass.
+- State/output mapping: `vessel.form` = plate → `createLatheVesselSurfaces`
+  plate knots → WebGL vessel.
+- Files changed: src/app/kintsugi/vessel-lathe.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: targeted plate silhouette unit test; Playwright screenshots of
+  Form → Plate on the running app; product tests and typecheck. `verify:quick`
+  still fails on pre-existing line-budget violations in fracture/scene/seams.
+- Skipped checks: full `verify:perf` (post-first-working silhouette edit; plate
+  tessellation budget unchanged). Targeted browser acceptance for vessel form
+  already exists; this pass adds geometry assertions rather than a new control.
+- Risks: vase and mug still use the old eyeballed silhouettes. Plate rim can
+  look slightly faceted because the shared theta grid was sized for the bowl.
+
+### Iteration - Plate lip recess and outer meridian
+
+- Request: The plate still did not match the stills: no recess at the lip, wrong
+  side profile, wrong underside/foot.
+- Task type: Renderer geometry (Tier 3).
+- User-visible result: The outer meridian now climbs a short wall, crests, and
+  turns inward/down onto the brim so the lip is a raised ring. Inner s=1 stays
+  on that lower brim. Underside slopes to a foot ring at r ≈ 0.51.
+- Source/reference checked: User-annotated current vs reference stills; cropped
+  side reference; top.png dark band at r 0.93–0.97 (inner lip face).
+- Reference inputs: Chat stills of the live plate (wrong) vs
+  `docs/kintsugi/references/vessels/plate` (authority).
+- Docs/contracts read: systematic-debugging skill; prior plate lathe contracts.
+- Contract rules applied: `acceptance-product-observable`.
+- Decision: Put the lip on the outer knots after the crest (s 0.982→1) instead
+  of a same-height rim cap, which filled a flat top. Tests now require inner
+  rim lower than the crest.
+- Alternatives rejected: Same-height outer/inner rim join; treating bbox height
+  as wall height.
+- State/output mapping: `vessel.form` = plate → plateOuter/plateInner knots.
+- Files changed: src/app/kintsugi/vessel-lathe.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/toolcraft/agent-worklog.md.
+- Verification: plate silhouette unit test; vessel-form fracture rebuild test.
+- Skipped checks: full `verify:perf` / `verify:quick` (pre-existing line-budget
+  failures in fracture/scene; silhouette-only edit).
+- Risks: Hermite overshoot at the lip crest; theta faceting on the thin lip.
+
+### Iteration - Plate rim thickness and well depth
+
+- Request: Match rim thickness and plate depth to
+  `docs/kintsugi/references/vessels/plate/three-quarter-1.png` before other
+  silhouette issues.
+- Task type: Renderer geometry (Tier 3).
+- User-visible result: Form → Plate is a thick ceramic slab. The outer wall is a
+  rounded bullnose spanning most of the height (~0.175 of rim radius). The well
+  sits ~0.13 below the brim, with a short steep booge. Inner and outer meridians
+  join at rim height; the
+  previous thin standing lip is gone.
+- Source/reference checked: `docs/kintsugi/references/vessels/plate/three-quarter-1.png`
+  versus the live thin-lip model (annotated outer-edge stills).
+- Reference inputs: three-quarter-1.png (authority for rim/depth); user-annotated
+  current model showing a thin vertical lip.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, component-rules.md,
+  renderer-technique.md, performance.md, acceptance-testing.md,
+  systematic-debugging, writing-plans, threejs-geometry.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`.
+- Decision: Rebuild plate knots so the outer meridian climbs a tall bullnose and
+  crests at s=1, and the inner meridian keeps a deep well then a brim at the same
+  height. Rejected keeping the post-crest drop onto a lower brim (that read as a
+  paper-thin lip).
+- Alternatives rejected: Scaling the old lip uniformly; treating side-photo bbox
+  as extra height without thickening the wall.
+- State/output mapping: `vessel.form` = plate → plateOuter/plateInner knots →
+  WebGL vessel.
+- Files changed: src/app/kintsugi/vessel-lathe.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: targeted plate silhouette unit test; Playwright screenshot of
+  Form → Plate on the running app.
+- Skipped checks: full `verify:perf` (post-first-working silhouette edit;
+  tessellation budget unchanged). `verify:quick` skipped if pre-existing
+  line-budget failures in fracture/scene remain.
+- Risks: Hermite overshoot at the bullnose; underside of the brim may still need
+  a later pass once rim/depth are accepted.
+
+### Iteration - Plate lip recess (not a slab)
+
+- Request: The plate read as a flat slab. The reference has a thin almost-vertical
+  lip that recesses at a slight angle onto a horizontal surface.
+- Task type: Renderer geometry (Tier 3).
+- User-visible result: Form → Plate has a thin standing lip at the perimeter.
+  Inside the lip the interior drops at a slight angle onto a wide brim below the
+  lip height, then a shallower central well. It is no longer a filled disc.
+- Source/reference checked: `docs/kintsugi/references/vessels/plate/three-quarter-1.png`
+  and the user-annotated live slab (red arrow on the unrecessed top).
+- Reference inputs: three-quarter-1.png; chat still of the slab vs the saucer.
+- Docs/contracts read: systematic-debugging, threejs-geometry, prior plate lathe
+  contracts.
+- Contract rules applied: `acceptance-product-observable`.
+- Decision: Keep the lip join at s=1 (thin radial cap) but put the inner brim
+  well below that height so the lip can recess. Rejected joining inner/outer
+  across a same-height brim, which filled the dish into a slab.
+- Alternatives rejected: Thick bullnose slab; raising the well walls to rim height.
+- State/output mapping: `vessel.form` = plate → plateOuter/plateInner knots →
+  WebGL vessel.
+- Files changed: src/app/kintsugi/vessel-lathe.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: targeted plate silhouette unit test; Playwright screenshot of
+  Form → Plate.
+- Skipped checks: full `verify:perf` (post-first-working silhouette edit).
+- Risks: Hermite may soften the inner lip face; central well depth may still
+  need a later pass.
+
+### Iteration - Plate from Blender mesh
+
+- Request: Read the open Blender plate file over MCP and bring that mesh into
+  the app as the Plate vessel selection. Do not inspect camera, lighting, or
+  materials.
+- Task type: Renderer geometry (Tier 3).
+- User-visible result: Form → Plate uses the Blender “Plate” silhouette (foot
+  ring, underside, vertical outer lip, crest, inner recess, brim, shallow well),
+  scaled to rim radius 1. Fracture and gold still run on the shared lathe.
+- Source/reference checked: Live Blender scene via MCP `get_scene_info` /
+  `get_object_info` / evaluated mesh walk of object `Plate` (802-vert cage,
+  32-segment lathe, two poles, Subdivision viewport level 2).
+- Reference inputs: Open Blender file object `Plate` (mesh only).
+- Docs/contracts read: AGENTS.md, workflow.md, control-selection.md, layout.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  performance.md, acceptance-testing.md, writing-plans, brainstorming, browser.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Sample the cage meridian pole-to-pole and replace `plateOuter` /
+  `plateInner` knots. Keep `VesselSurfaces` so Voronoi shards still work.
+- Alternatives rejected: Importing the subdivided triangle mesh or a GLB
+  (fracture is parametric); using viewport-subdiv point cloud without an ordered
+  walk (lost the foot ring).
+- State/output mapping: `vessel.form` = plate → Blender-sampled lathe knots →
+  `createLatheVesselSurfaces` → WebGL vessel.
+- Files changed: src/app/kintsugi/vessel-lathe.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: targeted plate silhouette unit test; `verify:quick` if line
+  budgets allow; agent-browser Form → Plate on the running app.
+- Skipped checks: full `verify:perf` (post-first-working silhouette swap;
+  tessellation budget unchanged). Camera/lights/materials in Blender unused.
+- Risks: Hermite smoothing between cage knots is close to, not identical with,
+  Catmull-Clark subdiv; knife-edge lip at s=1 makes the rim strip degenerate.
+
+### Iteration - Plate gold seams and pole geometry
+
+- Request: Make plate gold seams match the bowl's metallic raised beads, without
+  changing bowl seams. Fix the glitched geometry where cracks meet at the plate
+  center.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Plate, after repair, shows rounded metallic gold in
+  the well cracks (not a flat cream stroke or an empty black slot). The well
+  center is an open gold pool instead of a white z-fighting patch.
+- Source/reference checked: User top-down screenshot of the live plate (black
+  gaps, cream edges, circled center glitch); bowl seam construction in
+  seams.ts / scene.ts gold shader (unchanged path for tall vessels).
+- Reference inputs: Chat still of the shattered plate, top-down, with the center
+  artifact marked.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  component-rules.md, performance.md, acceptance-testing.md,
+  systematic-debugging, writing-plans, brainstorming, threejs-geometry,
+  threejs-shaders.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Plate-only `poleSampling: "disc"` so the first fracture ring sits
+  outside the junction gap; retreat each shard's pole vertex along its un-relaxed
+  bisector so shards no longer share r=0; boost seam relief on shallow
+  height/radius vessels; polygon-offset the gold and roll its normal only when
+  the camera looks straight at the vein. Bowl keeps `poleSampling: "cap"` and
+  relief scale 1.
+- Alternatives rejected: Disabling pole refine for every radial vessel (vase/mug
+  bases still want cap sampling); relaxing pole retreat directions (they cancel
+  around the axis); changing the shared gold albedo/roughness (would retint the
+  bowl).
+- State/output mapping: `vessel.form` = plate → disc meridian + pole retreat +
+  face-on relief/normal roll → WebGL shards and gold; bowl form uses the prior
+  cap meridian and relief.
+- Files changed: src/app/kintsugi/vessel-profile.ts, vessel-lathe.ts,
+  fracture.ts, seams.ts, scene.ts, src/app/kintsugi-plate-profile.test.ts,
+  docs/toolcraft/agent-worklog.md.
+- Verification: plate pole/gold unit tests; existing kintsugi acceptance and
+  performance product tests; `npm run verify:quick`; agent-browser Form → Plate
+  strike/repair vs Form → Bowl.
+- Skipped checks: full `verify:perf` (post-first-working visual fix; no new
+  drag workload, tessellation budget unchanged aside from plate first-ring
+  spacing).
+- Risks: Pole retreat can leave a small star-shaped hole if gold coverage misses
+  a junction; face-on normal roll is view-dependent and could over-brighten a
+  plate photographed from directly above. A shallow well still shows a small
+  bright pole facet on the unbroken plate (disc UV at rho = 0); it is no longer
+  the shattered z-fighting patch.
+
+### Iteration - Plate seams match bowl (no relief boost)
+
+- Request: Plate gold still looked more raised than the bowl, with a white pole
+  circle, pinched center geometry, a centerline ridge, and a rim pour that did
+  not match the bowl.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Plate repair uses the same authored gold height as
+  the bowl, a flatter inlay in the well, no polar white disc, and a pour that
+  keeps moving through the brim instead of stalling there.
+- Source/reference checked: User annotated plate/bowl stills (raised bead, white
+  pole, ridge, rim wrap); bowl path in seams.ts (no plate-only height boost).
+- Reference inputs: Chat stills of the live plate (gold ridges, white pole,
+  jagged center, mid-pour black gaps).
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, core/timeline-animation.md,
+  renderer-technique.md, component-rules.md, performance.md,
+  acceptance-testing.md, systematic-debugging, writing-plans, threejs-geometry,
+  threejs-animation, threejs-textures, threejs-materials.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Remove the shallow-vessel relief multiplier (it doubled plate height).
+  Flatten the well bead into an inlay, drop extra pole doming, start disc
+  fracture/gold on an 0.008 ring with pole-refine packing, and scale Y-gravity
+  and rim-crest reveal down on disc vessels so the front is network distance.
+- Alternatives rejected: Boosting plate relief to "read" face-on (that was the
+  last failure); filling every pole column with gold (that painted the white
+  disc); leaving pole fans at s = 0 (400 coincident axis vertices).
+- State/output mapping: `vessel.form` = plate → disc meridian from r≈0.008 +
+  inlay displacement + reduced gravity → WebGL shards and gold; bowl form
+  unchanged (cap sampling, smoothstep bead, full gravity).
+- Files changed: src/app/kintsugi/seams.ts, fracture.ts, scene.ts,
+  vessel-lathe.ts, vessel-profile.ts, src/app/kintsugi-plate-profile.test.ts,
+  docs/toolcraft/agent-worklog.md.
+- Verification: plate profile unit tests; kintsugi acceptance and performance
+  product tests (67 passed); Chrome screenshot of Form → Plate strike/repair on
+  the running app at http://127.0.0.1:3002/.
+- Skipped checks: `npm run verify:quick` (pre-existing line-budget failures on
+  fracture/scene/seams); full `verify:perf` (post-first-working visual fix;
+  tessellation budget unchanged).
+- Risks: A pinprick ring remains at the well center instead of a true pole; if
+  gold misses a junction a tiny hole can still show. Hermite well dome is shallow
+  so a perfectly overhead env reflection can still pick up a small highlight.
+
+### Iteration - Plate fillets from Blender subsurf
+
+- Request: Plate lip, outer wall, underside, and foot transitions were too sharp
+  versus the live Blender model.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Plate uses Catmull-Clark rounded foot and rim
+  fillets from the evaluated Blender mesh instead of knife-edge cage corners.
+- Source/reference checked: Blender MCP on object `Plate` (Subdivision viewport
+  levels=2, render=3, Catmull-Clark). Meridian-plane walk of the evaluated mesh
+  (12,802 verts) vs the 802-vert cage.
+- Reference inputs: Open Blender file object `Plate`; user-annotated app
+  screenshots of sharp rim/foot corners.
+- Docs/contracts read: AGENTS.md, workflow.md, runtime-boundary.md,
+  core/performance.md, decision-contract.md, renderer-technique.md,
+  performance.md, component-rules.md, writing-plans, brainstorming,
+  threejs-geometry.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Replace `plateOuter`/`plateInner` knots with curvature-adaptive
+  samples of the subdivided silhouette, scaled to max radius 1. Keep the shared
+  lathe + fracture API.
+- Alternatives rejected: Importing the subdivided triangle mesh (fracture is
+  parametric); adding extra invented bevel radii beyond Blender; sampling only
+  the control cage (that was the sharpness).
+- State/output mapping: `vessel.form` = plate → subdivided lathe knots →
+  `createLatheVesselSurfaces` → WebGL vessel.
+- Files changed: src/app/kintsugi/vessel-lathe.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: plate silhouette and fillet unit tests; targeted product tests;
+  agent-browser Form → Plate side profile on the running app.
+- Skipped checks: full `verify:perf` (post-first-working silhouette edit;
+  tessellation budget unchanged). `verify:quick` if line-budget failures remain
+  in fracture/scene/seams.
+- Risks: Hermite between resampled knots is close to, not identical with,
+  Catmull-Clark; 72 meridian rings can still facet a very tight fillet.
+
+### Iteration - Plate seams match bowl bead and pole fan
+
+- Request: Plate gold still looked chamfered versus the bowl, and the well
+  center still showed a white circle with broken seams through the pole.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Plate repair uses the same rounded smoothstep
+  gold bead as the bowl, and gold/shards meet at a welded axis fan so a seam
+  through the center stays continuous with no white polar hole.
+- Source/reference checked: User-annotated plate stills (chamfered brim veins,
+  white pole, seam-through-center pinch); bowl path in seams.ts (smoothstep
+  bead, s = 0 fan, shared pole vertex).
+- Reference inputs: Chat stills of the live plate (chamfered gold edges, white
+  center dot, seam through pole).
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  component-rules.md, performance.md, acceptance-testing.md,
+  systematic-debugging, writing-plans, threejs-geometry.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Drop the disc-only plateau inlay and relief cut. Start gold and
+  fracture at s = 0 with the bowl pole fan, weld the axis (do not retreat
+  pole vertices), pool the cracked pole, copy the first polar-cap owner split
+  inward, snap a near-miss vein onto the axis, and map disc UVs through rho = 0.
+- Alternatives rejected: Keeping a 0.008 first ring (that was the white hole);
+  flattening the crest for face-on wells (that was the chamfer); painting every
+  pole column with gold (prior white disc).
+- State/output mapping: `vessel.form` = plate → disc pour timing only →
+  bowl bead displacement + s = 0 pole fan → WebGL shards and gold.
+- Files changed: src/app/kintsugi/seams.ts, fracture.ts, scene.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/toolcraft/agent-worklog.md.
+- Verification: plate pole/bead unit tests; targeted product tests; agent-browser
+  Form → Plate strike/repair vs Form → Bowl.
+- Skipped checks: full `verify:perf` (post-first-working visual fix; no new
+  drag workload). `verify:quick` if line-budget failures remain in
+  fracture/scene/seams.
+- Risks: A welded pole on a flat well can still pick up a small specular
+  highlight from overhead lighting; face-on beads read slightly taller than
+  the rejected inlay.
+
+### Iteration - Plate rim and recess fillets
+
+- Request: Soften remaining ridges where the brim meets the outer rim and where
+  the lip rounds into the inner recess. Blender subdiv 3 was already smooth at 2.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Plate bullnose and inner recess follow the dense
+  Catmull-Clark silhouette; mesh rings pack toward the lip so those fillets are
+  not two-segment chords.
+- Source/reference checked: Blender MCP evaluated mesh at viewport subdiv 3
+  (51,202 verts); user-annotated rim still.
+- Reference inputs: Chat still of the live plate rim (red arrows on top/bottom
+  outer corners); open Blender object `Plate`.
+- Docs/contracts read: AGENTS.md, workflow.md, runtime-boundary.md,
+  core/performance.md, decision-contract.md, renderer-technique.md,
+  performance.md, component-rules.md, acceptance-testing.md, writing-plans,
+  brainstorming, systematic-debugging.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Densify lathe knots on the rim/recess from the level-3 meridian, and
+  use 104 meridian rings on disc vessels so the bullnose is not 8 linear facets.
+  Bowl S stays 72. Rejected end-packed meridians because they starved pole gold.
+- Alternatives rejected: Extra invented bevel radii beyond Blender; raising S
+  globally (workload); importing the triangle mesh.
+- State/output mapping: `vessel.form` = plate → dense rim knots + denser disc
+  S grid → WebGL vessel.
+- Files changed: src/app/kintsugi/vessel-lathe.ts, src/app/kintsugi/fracture.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/toolcraft/agent-worklog.md.
+- Verification: plate profile unit tests including inner-recess/bullnose checks;
+  kintsugi acceptance product tests.
+- Skipped checks: full `verify:perf` (plate-only +32 meridian rings; not a drag
+  workload).
+- Risks: Hermite can still slightly differ from Catmull-Clark at the crest;
+  extra plate rings add fracture cost on Form → Plate only.
+
+### Iteration - Plate lip adaptive meridian sampling
+
+- Request: Round remaining hard edges on the plate rim/lip with plate-only
+  adaptive meridian sampling; vase and mug will be replaced later.
+- Task type: Renderer geometry / visual mismatch (Tier 3).
+- User-visible result: Form → Plate tessellates the bullnose with more meridian
+  rings where the silhouette turns, so the lip is not a short run of linear
+  facets. Bowl, vase, and mug keep the shared pole-packed warp.
+- Source/reference checked: Live plate rim still with red arrows on faceted
+  outer corners; `warpMeridian` / disc S split in fracture.ts; plate knots in
+  vessel-lathe.ts.
+- Reference inputs: Chat still of the plate rim (hard edges on the outer lip).
+- Docs/contracts read: AGENTS.md, workflow.md, runtime-boundary.md,
+  core/performance.md, decision-contract.md, renderer-technique.md,
+  performance.md, component-rules.md, acceptance-testing.md, brainstorming,
+  writing-plans, browser, threejs-geometry.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Add optional `meridianFromGrid` on plate metrics: quadratic well
+  band, then inverse-CDF packing from inner/outer turning (extra weight on
+  s ≥ 0.86). Fracture uses that warp only when present. Bowl S stays 72.
+- Alternatives rejected: Changing shared `warpMeridian` (would move bowl gold);
+  raising S globally; importing the subdivided triangle mesh; rim-only packing
+  that starves the pole.
+- State/output mapping: `vessel.form` = plate → `meridianFromGrid` → disc
+  fracture rings → WebGL lip tessellation.
+- Files changed: src/app/kintsugi/vessel-profile.ts,
+  src/app/kintsugi/vessel-lathe.ts, src/app/kintsugi/vessel-meridian.ts,
+  src/app/kintsugi/fracture.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: plate profile tests (8) plus kintsugi acceptance product tests
+  passed. Playwright Form → Plate at http://127.0.0.1:3002/ with X ≈ 62° and
+  zoomed canvas. `npm run verify:quick` still fails on pre-existing line
+  budgets in fracture/scene/seams/stage (vessel-lathe kept under 700).
+- Skipped checks: full `verify:perf` (post-first-working; ring count unchanged,
+  only redistributed on plate).
+- Risks: A straight outer wall still uses longer chords (low curvature); very
+  tight fillets can still facet if turning outruns 104 rings.
+
+### Iteration - Cove sky painted above the vessels
+
+- Request: Undersides of every upright vessel were brighter than the tops;
+  restore the intended top-down studio cove (option 1: reverse the fade).
+- Task type: Renderer visual mismatch (Tier 3).
+- User-visible result: The baked lighting room is bright overhead and dim under
+  the table, so plate wells and bowl interiors read as the lit side and feet
+  fall into shade.
+- Source/reference checked: Live plate/bowl stills with bright undersides at
+  orientation 0°; `createStudioGradientTexture` in stage.ts; SphereGeometry UVs
+  in three r185.
+- Reference inputs: Chat stills of the plate (underside brighter, top darker)
+  and bowl (foot brightest) with lighting sliders at defaults.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  performance.md, component-rules.md, acceptance-testing.md,
+  systematic-debugging, writing-plans, browser.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Reverse the cove fade so stop 0 (south pole / floor) is the lifted
+  grey and stop 1 (zenith) is the HDR white. Key/fill positions unchanged.
+- Alternatives rejected: Flipping the texture with `flipY` (same result, less
+  aligned with the comments); rotating the whole capture ball (would move the
+  softboxes); moving key/fill under the models.
+- State/output mapping: Lighting Ambient dome / Softbox rebake
+  `createStudioEnvironment` → `scene.environment` → glaze/bisque shading.
+- Files changed: src/app/kintsugi/stage.ts,
+  src/app/kintsugi-studio-cove.test.ts, docs/toolcraft/agent-worklog.md.
+- Verification: studio cove unit test; `npm run verify:quick`; agent-browser
+  plate/bowl at default orientation.
+- Skipped checks: full `verify:perf` (post-first-working; fade order only, no
+  extra lights, geometry, or drag workload).
+- Risks: Tops may now read hotter at the current Key/Dome percentages and need
+  a later exposure pass; gold seam environment still has underside glints on
+  purpose.
+
+### Iteration - Plate disc rim as a lathe strip
+
+- Request: Marble, speckle, and terrazzo still crushed at the plate lip while
+  glazed ceramic and the same tile in Blender look fine. How to resolve.
+- Task type: Renderer visual mismatch / UV islands (Tier 3).
+- User-visible result: Those three glazes keep a polar disc on the plate well
+  and unwrap steep rim faces as a tiled lathe strip, so chips/veins/speckle are
+  not a dotted hoop on the inner lip.
+- Source/reference checked: User stills of terrazzo/speckle/marble rims; glazed
+  cylindrical preset; Blender lathe/strip unwrap vs polar disc.
+- Reference inputs: Three chat stills of the plate rim on terrazzo, speckle, and
+  marble.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, renderer-technique.md, acceptance-testing.md.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `workflow-required`.
+- Decision: Hybrid disc channel for radial vessels — well stays polar; steep
+  profile segments and the rim curve use (theta, arc) with 12 baked turns so
+  each disc tiling still closes. Classify per triangle from the centroid.
+- Alternatives rejected: Putting a seam on the well disc (not the failure);
+  switching those presets to cylindrical (pinches the well); one polar disc with
+  more arc (lip is still a thin annulus).
+- State/output mapping: `vessel.form` plate + disc glazes → `discUnwrapUvs`
+  hybrid islands → channel 0 maps.
+- Files changed: src/app/kintsugi/glaze-disc-uv.ts,
+  src/app/kintsugi/glaze-library.ts, src/app/kintsugi-plate-profile.test.ts,
+  docs/kintsugi-spec.md, docs/toolcraft/agent-worklog.md.
+- Verification: plate profile tests (9), including well-polar / rim-strip.
+- Skipped checks: full `verify:perf` (UV island choice on rebuild only);
+  Playwright still (no Chromium in this environment).
+- Risks: A scale join remains where the well disc meets the rim strip; the
+  strip has a back cut like Blender, hidden if the tile repeats.
+
+### Iteration - Plate inner-rim speckle sawtooth
+
+- Request: Speckled glaze bunched into a jagged ring at the plate's inner rim
+  crease (floor meeting the inner wall).
+- Task type: Renderer visual mismatch / material UVs (Tier 3).
+- User-visible result: Speckle on plate (and other radial lathes) unwraps along
+  the meridian so the inner rim wall is not a thin iso-radius slice of a top-down
+  planar map.
+- Source/reference checked: User still of the plate inner rim; disc unwrap
+  comments in scene.ts; plate inner knots; glaze-library speckled channel 0.
+- Reference inputs: Chat screenshot of the plate inner rim with red arrows on
+  the speckle sawtooth.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  component-rules.md, acceptance-testing.md, systematic-debugging,
+  threejs-materials, threejs-textures.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Bake radial disc UVs from nearest-skin meridian arc length
+  (`glaze-disc-uv.ts`) instead of `hypot(x,z)`. Floor mapping stays the same;
+  walls gain UV along height. Bowl keeps the spherical-arc disc. No biplanar
+  blend (already rejected for ghosting).
+- Alternatives rejected: Triplanar/biplanar projection (ghosting); raising theta
+  segments (hides faceting, does not uncompress UV); cylindrical channel for
+  speckle (1D slice along a level line); flipping inner-lip normals in the lathe
+  (line budget, different seam).
+- State/output mapping: `vessel.form` plate/vase/mug → `createGlazeDiscLookup`
+  → shard `uv` → speckled/marble/terrazzo maps on channel 0.
+- Files changed: src/app/kintsugi/glaze-disc-uv.ts, src/app/kintsugi/scene.ts,
+  src/app/kintsugi-plate-profile.test.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: plate profile tests including the new disc-unwrap case;
+  kintsugi product + interior lighting tests; targeted `vitest` on those files.
+- Skipped checks: full `verify:perf` (post-first-working; UV bake only on
+  fracture rebuild, no extra lights or drag workload). `npm run verify:quick`
+  not rerun in full because scene/fracture/seams already exceed line budgets.
+- Risks: Mug handle verts far from the body LUT still use xz radius; a very
+  vertical wall still has less UV than the floor per world-meter of height.
+
+### Iteration - Plate well disc plus lip strip
+
+- Request: Plate terrazzo smears on the outer lip; bowl wrap is fine and must
+  not change. Two islands: polar well (no pole pinch), profile strip on the lip
+  (no wall smear), tape at the floor-to-wall / foot crease, not on the brim.
+- Task type: Renderer visual mismatch / UV islands (Tier 3).
+- User-visible result: Disc glazes on radial vessels keep chips chip-sized in
+  the well and walk the inner wall, bullnose, and outer wall as one strip.
+  Bowl-arc polar unwrap is unchanged.
+- Source/reference checked: User plate stills (smeared outer drop vs wrapped
+  crest); bowl three-quarter wrap; Blender lathe strip vs polar disc.
+- Docs/contracts read: AGENTS.md, workflow.md, runtime-boundary.md,
+  performance.md, decision-contract.md, renderer-technique.md, brainstorming,
+  writing-plans, threejs-textures, threejs-materials, threejs-geometry.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `workflow-required`.
+- Decision: `createRadialGlazeDiscLookup` classifies per triangle. Inner s below
+  the first wall rise and outer s inside the foot stay polar. Everything else,
+  including the rim curve, uses (theta, profile arc) with integer wrap. Bowl
+  keeps `discUnwrapUvs` bowl-arc.
+- Alternatives rejected: One strip for the whole plate (pinches the well);
+  stretching polar UV at the rim (smears into the pole); changing bowl-arc.
+- State/output mapping: `vessel.form` plate/vase/mug + disc glazes → channel 0
+  hybrid; bowl → existing polar disc.
+- Files changed: src/app/kintsugi/glaze-disc-uv.ts, src/app/kintsugi/scene.ts,
+  src/app/kintsugi/glaze-library.ts, src/app/kintsugi-plate-glaze-uv.test.ts,
+  docs/kintsugi-spec.md, docs/toolcraft/agent-worklog.md.
+- Verification: plate glaze UV + profile tests; targeted vitest. Pre-existing
+  line-budget failures in fracture/scene/seams still block `verify:quick`.
+- Skipped checks: full `verify:perf` (post-first-working; UV bake on fracture
+  rebuild only).
+- Risks: A scale join remains at the inner crease and foot ring; the strip has
+  a theta cut like Blender, faint if the tile repeats.
+
+### Iteration - Disc glaze island pick and lip crease
+
+- Request: Marble, speckled ceramic, and terrazzo still pixelate on the plate
+  foot corner and inner lip, with a circular zig-zag in the well.
+- Task type: Renderer visual mismatch / material UVs (Tier 3).
+- User-visible result: Disc glazes keep a polar well without a sawtooth ring.
+  The lip and foot fillet unwrap as a profile strip, and the shader picks the
+  chart per fragment so the join is a lathe ring rather than triangle edges.
+- Source/reference checked: User stills of terrazzo pixelation on the bottom
+  rim, inner basin curve, and well zig-zag; prior hybrid unwrap in
+  glaze-disc-uv.ts; Three.js r185 map/normal/roughness chunks.
+- Reference inputs: Three chat stills of plate terrazzo (foot corner, inner
+  rim/basin, well zig-zag).
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  component-rules.md, acceptance-testing.md, performance.md, systematic-debugging,
+  threejs-materials, threejs-textures, writing-plans.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Start the strip at the first 18° meridian (plate inner lip ~s=0.90,
+  not the 8 mm well rise). Bake disc UV, strip UV, and per-vertex island.
+  MeshPhysicalMaterial samples with textureGrad so mixed triangles cut on the
+  interpolated isoline. Strip wrap count snaps to 12 so disc `tiling` still
+  closes. Bowl-arc unwrap is unchanged.
+- Alternatives rejected: Soft triplanar/biplanar blend (ghosting, already
+  rejected); switching those presets to cylindrical (pole pinch in the well);
+  classifying whole triangles by centroid (that is the sawtooth).
+- State/output mapping: plate/vase/mug + marble/speckle/terrazzo → channel 0
+  disc + `aGlazeStripUv` / `aGlazeIsland` → fragment pick. Glazed ceramic stays
+  on uv1. Bowl stays polar disc.
+- Files changed: src/app/kintsugi/glaze-disc-uv.ts,
+  src/app/kintsugi/glaze-island-shader.ts, src/app/kintsugi/scene.ts,
+  src/app/kintsugi/glaze-library.ts, src/app/kintsugi-plate-glaze-uv.test.ts,
+  docs/kintsugi-spec.md, docs/toolcraft/agent-worklog.md.
+- Verification: plate/vase glaze UV tests (3); agent Chromium stills of plate
+  terrazzo/marble/speckle. No shader compile errors. Pre-existing line-budget
+  failures in fracture/scene/seams still block `verify:quick`.
+- Skipped checks: full `verify:perf` (post-first-working; UV bake and a glaze
+  shader branch, no extra lights or drag workload).
+- Risks: A scale/orientation step remains on the lip crease and foot ring,
+  now as a circular join. Strip still has a theta cut. Mug handle verts far
+  from the body LUT remain a compromise.
+
+### Iteration - Plate rim strip actually sampled
+
+- Request: Disc glazes still stretch around the plate edge while the top and
+  bottom polar projection looks right.
+- Task type: Renderer visual mismatch / material UVs (Tier 3).
+- User-visible result: Marble, speckle, and terrazzo keep the polar well/foot
+  disc. The vertical lip samples the profile strip, so chips and veins are not
+  extruded down the rim.
+- Source/reference checked: Side stills of terrazzo/marble/speckle/wood-like
+  rims; Three r185 `meshphysical.glsl.js` (includes expand after
+  `onBeforeCompile`); existing hybrid unwrap in `glaze-disc-uv.ts`.
+- Reference inputs: Four chat stills of the plate rim with red arrows on
+  stretched edge features.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  component-rules.md, acceptance-testing.md, performance.md, systematic-debugging,
+  writing-plans, threejs-textures, threejs-materials, threejs-geometry.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Keep the baked disc/strip islands. Patch `#include <map_fragment>`
+  and the other map chunks, because `texture2D(map, vMapUv)` is not in the
+  program at compile hook time. Drive TBN from the picked chart so the normal
+  map is not still polar on the lip.
+- Alternatives rejected: Triplanar/biplanar (ghosting); switching disc presets
+  to cylindrical (pinches the well); rebaking polar UV with more meridian
+  (the rim is still a thin annulus in xz).
+- State/output mapping: plate/vase/mug + disc glazes → channel 0 disc +
+  `aGlazeStripUv` / `aGlazeIsland` → include-patched fragment pick. Glazed
+  ceramic stays on uv1. Bowl stays polar disc.
+- Files changed: src/app/kintsugi/glaze-island-shader.ts,
+  src/app/kintsugi-plate-glaze-uv.test.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: plate glaze UV + profile tests (14); agent Chromium side stills
+  of plate terrazzo/marble/speckle rims.
+- Skipped checks: full `verify:perf` (post-first-working; shader include patch
+  only, no extra lights or drag workload). `verify:quick` still blocked by
+  pre-existing line-budget failures in fracture/scene/seams.
+- Risks: A scale/orientation step remains on the lip crease and foot ring.
+  Strip still has a theta cut. Mug handle verts far from the body LUT remain
+  a compromise.
+
+### Iteration - Plate inner crease polar continuation
+
+- Request: The disc/strip join at the inner crease is fine on speckle but cuts
+  terrazzo chips and marble veins where people look. Underside wrap toward the
+  foot can stay.
+- Task type: Renderer visual mismatch / material UVs (Tier 3).
+- User-visible result: Plate terrazzo and marble keep chips and veins continuous
+  from the well onto the inner wall. The lip still uses meridional arc so the
+  outer edge does not smear. Vase/mug walls stay cylindrical.
+- Source/reference checked: Three-quarter stills of plate terrazzo (cut chip at
+  inner crease) and marble (broken veins); prior hybrid unwrap and island shader.
+- Reference inputs: Two chat stills of the plate inner crease with red arrows.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  component-rules.md, acceptance-testing.md, performance.md, systematic-debugging,
+  threejs-textures, threejs-materials, threejs-geometry.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: On disc-well vessels, bake the lip strip as a polar continuation of
+  the well (same theta, radius = join rho + meridian arc). Charts agree at the
+  inner crease so the island pick is invisible there. Cap vessels keep the
+  cylindrical strip. Foot pad stays a polar disc.
+- Alternatives rejected: Soft-blending the two charts (ghosted chips/veins);
+  moving the strip to the bullnose (inner wall would smear); one cylindrical
+  chart for the plate (pinches the well).
+- State/output mapping: plate + disc glazes → polar-continue `aGlazeStripUv` at
+  the inner crease; vase/mug → cylindrical strip; glazed ceramic stays uv1.
+- Files changed: src/app/kintsugi/glaze-disc-uv.ts,
+  src/app/kintsugi-plate-glaze-uv.test.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: plate glaze UV tests (4); agent Chromium three-quarter stills of
+  plate terrazzo and marble inner crease.
+- Skipped checks: full `verify:perf` (post-first-working; UV bake only).
+  `verify:quick` still blocked by pre-existing line-budget failures.
+- Risks: The foot-ring chart jump remains on the underside. A faint scale step
+  can still read if a large chip sits exactly on the crease.
+
+### Iteration - Plate underside rho disc
+
+- Request: Top terrazzo/marble looks right, but the underside polar chart
+  stretches chips and veins into the foot seam.
+- Task type: Renderer visual mismatch / material UVs (Tier 3).
+- User-visible result: Plate underside disc glazes keep uniform chip/vein size
+  through the foot. The inner crease stays a continuous polar continuation. The
+  remaining chart join sits under the outer lip, not on the foot ring.
+- Source/reference checked: Chat stills of terrazzo and marble plate bottoms
+  (radial stretch into the foot); hybrid unwrap in `glaze-disc-uv.ts`.
+- Reference inputs: Two chat stills of the plate underside with the stretched
+  polar region circled.
+- Docs/contracts read: AGENTS.md, workflow.md, decision-contract.md,
+  runtime-boundary.md, core/performance.md, renderer-technique.md,
+  component-rules.md, acceptance-testing.md, performance.md, systematic-debugging,
+  threejs-textures, threejs-materials, threejs-geometry.
+- Contract rules applied: `acceptance-product-observable`,
+  `renderer-technique-inventory`, `canvas-no-app-ui`, `workflow-required`.
+- Decision: Classify the plate underside and foot as the same rho polar disc as
+  the well. Keep polar continuation on the inner wall and rim. Continue the
+  underside disc onto the outer lip so that join matches. Vase/mug keep a
+  cylindrical wall because they have no underside shelf.
+- Alternatives rejected: Polar-continuing the strip all the way to the foot
+  (this stretch); cylindrical underside (theta seam plus scale pinch at the
+  pad); blending disc and strip (ghosted chips); one chart for the whole plate
+  (smears the inner wall).
+- State/output mapping: plate + disc glazes → rho disc on well/underside/foot,
+  polar-continue strip on inner lip, matched polar strip on outer lip; vase/mug
+  unchanged cylindrical strip; glazed ceramic stays uv1.
+- Files changed: src/app/kintsugi/glaze-disc-uv.ts,
+  src/app/kintsugi-plate-glaze-uv.test.ts, src/app/kintsugi/glaze-library.ts,
+  src/app/kintsugi/scene.ts, docs/kintsugi-spec.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: plate glaze UV tests (4); agent Chromium plate marble underside
+  at 155° X (veins cross the foot without polar pinch) and terrazzo top plus
+  underside edge (chip size holds).
+- Skipped checks: full `verify:perf` (post-first-working; UV bake only).
+  `verify:quick` still blocked by pre-existing line-budget failures.
+- Risks: A faint join can still read on the outer lip bullnose. Outer lip wall
+  is a short polar continuation, so a large chip on that ring can step.
+
+
+
+
+
+
+
+

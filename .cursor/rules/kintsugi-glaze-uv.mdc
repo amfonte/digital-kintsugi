@@ -1,0 +1,18 @@
+---
+description: Disc glaze chips must continue across a lip or floor ring; do not blend two disagreeing UV charts.
+globs: src/app/kintsugi/glaze*.ts, src/app/kintsugi-*-glaze*.test.ts
+alwaysApply: false
+---
+
+# Glaze chips must be the same chips across a join
+
+A sliced-chip ring or lip cut is two UV placements that do not match. Mixing
+those samples ghosts. It does not continue the pattern.
+
+Use one chart on the surface the user can see. If a second chart is required
+(plate underside, vase/mug floor-to-wall), line them up on that ring so both
+show the same chips. Matching and then reversing polar radius mirrors across
+the seam; that is the intended join, not a blend.
+
+Follow `.cursor/skills/kintsugi-glaze-uv/SKILL.md`. Prove with meridian
+`uvAt` samples and a look at the real form, including the underside or well.

@@ -2,6 +2,14 @@ import type { SeamParamPath, SeamParamPoint } from "./fracture";
 import { createSeamWidthModel, seamHalfWidthAt } from "./seam-width";
 import type { SeamWidthModel } from "./seam-width";
 import type { SurfaceSample, VesselSurfaces } from "./vessel-profile";
+import {
+  isHandleParam,
+  vesselInnerFast,
+  vesselInnerPoint,
+  vesselMidpoint,
+  vesselOuterFast,
+  vesselOuterPoint,
+} from "./vessel-profile";
 
 export type SeamGeometrySource = {
   // Per-vertex signed coverage (positive inside the gold, negative just outside).
@@ -59,11 +67,9 @@ function smin(a: number, b: number, k: number): number {
   return b + (a - b) * h - k * h * (1 - h);
 }
 
-// The face grids start at the pole itself. They used to start at s = 0.02 (world
-// radius 0.025 on the 0.2225-radius base), which punched a hole clean through the
-// gold at the bowl's center. coord = 0 is a degenerate ring — every column is the
-// same point on the axis — so the innermost band is closed with a triangle fan to
-// one shared pole vertex instead of quads (see hasPole in buildGrid).
+// Face grids start at the pole. One shared vertex closes the innermost ring as
+// a fan on every vessel — a pinprick first ring left a white hole at the well
+// center and broke any seam that ran through it.
 const seamMinS = 0;
 
 // Where a gold vertex collapses to at the advancing front of the pour. The gold
@@ -107,7 +113,10 @@ const wallRevealLead = 0.01;
 
 // Field/mesh resolution over (theta, s). Only cells near the network are touched.
 const gridThetaCount = 1024;
-const faceRowCount = 224;
+const baseFaceRowCount = 224;
+// Bowl height. Tall lathes scale row count so a gold bead still spans several
+// meridian rows; a 1-row strip is the flat ridge the well-gold rule forbids.
+const goldRowHeightRef = 0.74;
 const rimRowCount = 24;
 
 function smoothParamPath(path: SeamParamPath): SeamParamPoint[] {
@@ -133,6 +142,7 @@ function smoothParamPath(path: SeamParamPath): SeamParamPoint[] {
       const after = index === lastIndex ? previousPass[1] : previousPass[index + 1];
 
       source[index] = {
+        chart: previousPass[index].chart,
         s: previousPass[index].s * 0.5 + (before.s + after.s) * 0.25,
         theta: previousPass[index].theta * 0.5 + (before.theta + after.theta) * 0.25,
       };
@@ -154,7 +164,7 @@ function resampleParamPath(
     return { cumulative: [0], length: 0, samples: [...points] };
   }
 
-  const worldPoints = points.map((point) => surfaces.midpointAt(point.theta, clamp01(point.s)));
+  const worldPoints = points.map((point) => vesselMidpoint(surfaces, point));
   const cumulativeIn: number[] = [0];
 
   for (let index = 1; index < worldPoints.length; index += 1) {
@@ -189,6 +199,7 @@ function resampleParamPath(
     const b = points[cursor + 1];
 
     samples.push({
+      chart: a.chart ?? b.chart,
       s: a.s + (b.s - a.s) * local,
       theta: a.theta + (b.theta - a.theta) * local,
     });
@@ -256,9 +267,14 @@ export function buildSeamGeometry(
   // lip with the outer vein emerging from underneath it. Splitting the lip means
   // neither face laps over the other: each vein climbs its own skin, crosses its
   // own half of the rim, and they join at the top edge.
+  const height = Math.max(surfaces.metrics.height, 1e-6);
+  const faceRowCount = Math.round(
+    baseFaceRowCount * Math.min(2.25, Math.max(1, height / goldRowHeightRef)),
+  );
   const faceDCoord = (1 - seamMinS) / faceRowCount;
   // Rows spanning the FULL lip, outer edge -> inner edge. Each grid carries half.
-  const rimExtraRows = 10;
+  // Scale with faceRowCount so the lip still covers the same s-span as the bowl.
+  const rimExtraRows = Math.round(5 * (faceRowCount / baseFaceRowCount)) * 2;
   const rimHalfRows = rimExtraRows / 2;
   // Built past the crest but never meshed. `emitVertex` differences row j+1
   // against j-1, so without them each grid would take a one-sided difference at
@@ -283,6 +299,8 @@ export function buildSeamGeometry(
   // this is directly comparable: revealMax lands near 2.2). Deliberately wider
   // than the shader's reveal band (0.14) so the crest is its own beat rather
   // than one more band-width of front travel — this is the moment the eye is on.
+  // Flat wells already spend the last of the network on a short, highly visible
+  // brim; a full 0.22 extra made that last beat stall and swell at the rim.
   const rimCrestReveal = 0.22;
 
   type Centerline = {
@@ -319,7 +337,7 @@ export function buildSeamGeometry(
     // at the bowl's center must share ONE node key or the graph tears apart
     // exactly where the network is most connected — each run would be its own
     // component and the reveal front would restart at every branch.
-    if (point.s < 1e-4) {
+    if (!isHandleParam(point) && point.s < 1e-4) {
       return "pole";
     }
 
@@ -329,9 +347,8 @@ export function buildSeamGeometry(
     return `${Math.round(wrapped * 4000)}|${Math.round(point.s * 4000)}`;
   };
   const worldAt = (point: SeamParamPoint): Vec3 => {
-    const s = clamp01(point.s);
-    const outer = surfaces.outerPoint(point.theta, s);
-    const inner = surfaces.innerPoint(point.theta, s);
+    const outer = vesselOuterPoint(surfaces, point);
+    const inner = vesselInnerPoint(surfaces, point);
 
     return {
       x: (outer.x + inner.x) / 2,
@@ -429,7 +446,14 @@ export function buildSeamGeometry(
   // Per-sample run data, kept for buildCrackFill: the two face grids are
   // heightfields over their own skin and know nothing about the space between
   // them, so the fill needs the raw pairs of skin points to span the wall.
-  type FillNode = { r: number; reveal: number; s: number; theta: number; w: Vec3 };
+  type FillNode = {
+    chart?: SeamParamPoint["chart"];
+    r: number;
+    reveal: number;
+    s: number;
+    theta: number;
+    w: Vec3;
+  };
   type FillRun = {
     closed: boolean;
     endKind: SeamParamPath["endKind"];
@@ -493,8 +517,8 @@ export function buildSeamGeometry(
 
       tipScale = Math.min(1, tipScale);
 
-      const outer = surfaces.outerPoint(sample.theta, clamp01(sample.s));
-      const inner = surfaces.innerPoint(sample.theta, clamp01(sample.s));
+      const outer = vesselOuterPoint(surfaces, sample);
+      const inner = vesselInnerPoint(surfaces, sample);
       const midX = (outer.x + inner.x) * 0.5;
       const midY = (outer.y + inner.y) * 0.5;
       const midZ = (outer.z + inner.z) * 0.5;
@@ -509,9 +533,50 @@ export function buildSeamGeometry(
           )
         : Math.min(startNodeDistance + along, endNodeDistance + (line.length - along));
 
-      outerNodes.push({ r: radius, reveal, s: sample.s, theta: sample.theta, w: outer });
-      innerNodes.push({ r: radius, reveal, s: sample.s, theta: sample.theta, w: inner });
+      outerNodes.push({
+        chart: sample.chart,
+        r: radius,
+        reveal,
+        s: sample.s,
+        theta: sample.theta,
+        w: outer,
+      });
+      innerNodes.push({
+        chart: sample.chart,
+        r: radius,
+        reveal,
+        s: sample.s,
+        theta: sample.theta,
+        w: inner,
+      });
     }
+
+    const snapClosestToPole = (nodes: FillNode[], poleW: Vec3): void => {
+      if (line.closed || nodes.length < 2) {
+        return;
+      }
+
+      let best = 0;
+      let bestR = Math.hypot(nodes[0].w.x, nodes[0].w.z);
+
+      for (let index = 1; index < nodes.length; index += 1) {
+        const radius = Math.hypot(nodes[index].w.x, nodes[index].w.z);
+
+        if (radius < bestR) {
+          bestR = radius;
+          best = index;
+        }
+      }
+
+      if (bestR > 0.07 || bestR < 0.002) {
+        return;
+      }
+
+      nodes[best] = { ...nodes[best], s: 0, w: poleW };
+    };
+
+    snapClosestToPole(outerNodes, vesselOuterPoint(surfaces, { s: 0, theta: 0 }));
+    snapClosestToPole(innerNodes, vesselInnerPoint(surfaces, { s: 0, theta: 0 }));
 
     fillRuns.push({
       closed: line.closed,
@@ -667,8 +732,15 @@ export function buildSeamGeometry(
   // The gold sits DOWN in the channel (base sunk below the surface) and crests
   // only slightly, so it reads as filling the gap rather than a bead painted on
   // top. Shared with buildCrackFill, whose side walls have to land ON the cap
-  // surface rather than at the skin.
+  // surface rather than at the skin. Every form uses this same rounded bead.
   const baseSink = relief * 0.28;
+  const capRise = relief;
+
+  const capDisp = (t: number): number => {
+    const height = t * t * (3 - 2 * t);
+
+    return capRise * height - baseSink;
+  };
 
   // ---- Grid mesher over one surface. ----
   const positions: number[] = [];
@@ -693,6 +765,8 @@ export function buildSeamGeometry(
     // Trailing rows built (so the last meshed row still gets a two-sided normal
     // stencil) but not themselves meshed.
     guardRows: number,
+    spineFn: (theta: number, coord: number) => Vec3 = (theta, coord) =>
+      surfaces.midpointAt(theta, clamp01(coord)),
   ): void => {
     if (segments.length === 0) {
       return;
@@ -750,7 +824,7 @@ export function buildSeamGeometry(
       const idx = j * cols + i;
 
       if (!spineDone[idx]) {
-        const created = surfaces.midpointAt(i * dTheta, clamp01(coordMin + j * dCoord));
+        const created = spineFn(i * dTheta, coordMin + j * dCoord);
 
         spineX[idx] = created.x;
         spineY[idx] = created.y;
@@ -1028,7 +1102,7 @@ export function buildSeamGeometry(
       const distance = field[idx];
       const radius = radiusGrid[idx];
       const t = radius > 1e-6 ? clamp01(-distance / radius) : 0;
-      const disp = relief * t * t * (3 - 2 * t) - baseSink;
+      const disp = capDisp(t);
 
       posX[idx] = sample.x + sample.nx * disp;
       posY[idx] = sample.y + sample.ny * disp;
@@ -1049,6 +1123,10 @@ export function buildSeamGeometry(
 
       const sample = sampleAt(i, j);
       const position = posAt(i, j);
+      let nx: number;
+      let ny: number;
+      let nz: number;
+
       const step = normalStep[j];
       const right = posAt((i + step) % cols, j);
       const left = posAt((i - step + cols) % cols, j);
@@ -1060,9 +1138,9 @@ export function buildSeamGeometry(
       const bx = up.x - down.x;
       const by = up.y - down.y;
       const bz = up.z - down.z;
-      let nx = ay * bz - az * by;
-      let ny = az * bx - ax * bz;
-      let nz = ax * by - ay * bx;
+      nx = ay * bz - az * by;
+      ny = az * bx - ax * bz;
+      nz = ax * by - ay * bx;
       const length = Math.hypot(nx, ny, nz);
 
       if (length < 1e-12) {
@@ -1219,6 +1297,36 @@ export function buildSeamGeometry(
     rimGuardRows,
   );
 
+  if (surfaces.handle && (outerSegments.length > 0 || innerSegments.length > 0)) {
+    const handle = surfaces.handle;
+    const handleRows = 48;
+
+    buildGrid(
+      (v, u) => handle.outerFast(u, v),
+      (v, u) => handle.outerPoint(u, v),
+      handleRows,
+      0,
+      1,
+      outerSegments,
+      0,
+      0,
+      1,
+      (v, u) => handle.midpointAt(u, v),
+    );
+    buildGrid(
+      (v, u) => handle.innerFast(u, v),
+      (v, u) => handle.innerPoint(u, v),
+      handleRows,
+      0,
+      1,
+      innerSegments,
+      0,
+      1,
+      1,
+      (v, u) => handle.midpointAt(u, v),
+    );
+  }
+
   // ---- Side walls: close the seam into one shell through the wall. ----
   //
   // The two face grids are heightfields on opposite skins — each ~0.005 thick,
@@ -1239,10 +1347,7 @@ export function buildSeamGeometry(
     // just the lateral distance, so its height there is closed-form — the same
     // smoothstep posAt() uses, evaluated at the wall's own offset.
     const wallT = (goldFill - wallFill) / goldFill;
-    const wallDisp = Math.min(
-      relief - baseSink,
-      Math.max(-baseSink, relief * wallT * wallT * (3 - 2 * wallT) - baseSink),
-    );
+    const wallDisp = Math.min(capRise - baseSink, Math.max(-baseSink, capDisp(wallT)));
     // Three depth rows, not two, so the wall keeps an honest side-facing normal
     // at mid-depth between the two rows tilted toward the caps. A 2-row wall is
     // all junction and no side.
@@ -1262,15 +1367,31 @@ export function buildSeamGeometry(
     // and at full stride the fill did not fit the seam vertex budget.
     const stride = 2;
 
+    const wellFloorS = surfaces.metrics.wellFloorS;
+
     for (const run of fillRuns) {
       const picks: number[] = [];
+      // Shallow floors (plate well, vase/mug disc): through-wall quads follow
+      // lathe rings and read as a corrugated ridge. Keep the bowl cap there;
+      // only build walls above the floor crease so the standing wall and rim
+      // notch stay closed. Bowl has no wellFloorS and keeps interior walls.
+      const wellWall = (sample: FillNode): boolean =>
+        wellFloorS != null && !isHandleParam(sample) && sample.s < wellFloorS;
 
       for (let index = 0; index < run.outer.length; index += stride) {
+        if (wellWall(run.outer[index])) {
+          continue;
+        }
+
         picks.push(index);
       }
 
-      if (picks[picks.length - 1] !== run.outer.length - 1) {
-        picks.push(run.outer.length - 1);
+      if (picks.length > 0 && picks[picks.length - 1] !== run.outer.length - 1) {
+        const last = run.outer.length - 1;
+
+        if (!wellWall(run.outer[last])) {
+          picks.push(last);
+        }
       }
 
       const count = picks.length;
@@ -1343,7 +1464,7 @@ export function buildSeamGeometry(
         // cap that only crests 0.0037) and drops the other corner into the wall
         // — the sharp fins sticking out of every rim cap. Squared up, the panel
         // lies flat in the notch the ceramic opened and the caps roof it.
-        const rimBlend = clamp01((outer.s - 0.85) / 0.15);
+        const rimBlend = isHandleParam(outer) ? 0 : clamp01((outer.s - 0.85) / 0.15);
 
         if (rimBlend > 0 && lateralLength >= 1e-9) {
           const lipX = -Math.sin(outer.theta);
@@ -1364,8 +1485,8 @@ export function buildSeamGeometry(
         }
 
         const half = wallFill * (outer.r / goldFill);
-        const outerSample = surfaces.outerFast(outer.theta, clamp01(outer.s));
-        const innerSample = surfaces.innerFast(inner.theta, clamp01(inner.s));
+        const outerSample = vesselOuterFast(surfaces, outer);
+        const innerSample = vesselInnerFast(surfaces, inner);
 
         const reveal = outer.reveal - wallRevealLead;
         const u = index / (count - 1);
