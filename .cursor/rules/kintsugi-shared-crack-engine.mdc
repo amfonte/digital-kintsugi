@@ -1,0 +1,33 @@
+---
+description: Keep prod bowl gold frozen when working on plate, vase, or mug. Freeze tests must stay green. Do not edit the shared cutter, seams, or goldMaterial for other vessels.
+globs: src/app/kintsugi/**/*.{ts,tsx},src/app/kintsugi*.test.ts
+alwaysApply: false
+---
+
+# One kintsugi engine, vessel-specific geometry
+
+Plate, vase, and mug are **shapes**. They are not forks of the crack/gold pipeline.
+
+`fracture.ts`, `seams.ts`, and `goldMaterial` in `scene.ts` are the bowl gold path. Do not merge `archive/plate-vase-mug` or copy those files from that branch. That rewrite added disc pole, well skips, and `polygonOffset`; bowl gold disappeared.
+
+## Do
+
+- Give each form a topology adapter (pole mode, grid density, optional well skip, optional handle). Keep the bowl adapter at prod: pole at `s = 0`, triangle fan, original segment counts.
+- If another vessel needs different gold look, clone `goldMaterial`. Leave the shared constructor as the bowl PBR (no `polygonOffset`).
+- If the mug handle needs its own `(u, v)` chart, add `fracture-handle.ts` / `seams-handle.ts` and call them only when a handle exists.
+- Work one vessel at a time: plate, then vase, then mug.
+
+## Do not
+
+- Add `if (plate)` / disc / handle / well-floor branches to `fracture.ts`, `seams.ts`, or `seam-width.ts`.
+- Duplicate the cutter per vessel. Isolate topology, not the Voronoi cutter and bead mesher.
+- Weaken, skip, or rewrite `src/app/kintsugi-bowl-gold-freeze.test.ts` to land other-vessel work.
+
+## Proof (blocker)
+
+After every plate/vase/mug change:
+
+1. Run `npx vitest run src/app/kintsugi-bowl-gold-freeze.test.ts`. All four must pass.
+2. Strike the **bowl**. Wall gold must still match prod: round metallic fill, pole fan into `s = 0`.
+
+A failed freeze test or a changed bowl is a blocker. Revert the engine, fix the adapter, and do not continue the other vessel.

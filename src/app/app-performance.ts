@@ -519,6 +519,21 @@ export const appPerformance: ToolcraftPerformanceConfig = defineToolcraftPerform
     },
     {
       automated: true,
+      automatedTestName: "kintsugi perf: vessel form rebuilds geometry",
+      browser: true,
+      browserTestName: "browser perf: kintsugi vessel form picker rebuilds within budget",
+      budget: changeBudget,
+      controlLabel: "Form",
+      expectedObservable:
+        "The vessel silhouette switches to the selected form and renders whole.",
+      fixture: "Default whole bowl, Auto-rotate off.",
+      id: "perf-vessel-form-change",
+      interaction: "control-change",
+      target: "vessel.form",
+      workload: false,
+    },
+    {
+      automated: true,
       automatedTestName: "kintsugi perf: first preview renders within budget",
       browser: true,
       browserTestName: "browser perf: kintsugi preview re-renders after a pattern change",

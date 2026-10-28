@@ -36,6 +36,7 @@ describe("appSchema", () => {
 
     expect(titles).toEqual(
       expect.arrayContaining([
+        "Vessel",
         "Glaze",
         "Fracture",
         "Lighting",
@@ -45,9 +46,10 @@ describe("appSchema", () => {
         "Video Export",
       ]),
     );
-    // Fracture sits between the glaze picker and the lighting rig, and the
+    // Vessel sits above Glaze; Fracture stays between glaze and lighting. The
     // turntable controls fold into the runtime Setup block instead of keeping a
     // section of their own.
+    expect(titles.indexOf("Glaze")).toBe(titles.indexOf("Vessel") + 1);
     expect(titles.indexOf("Fracture")).toBe(titles.indexOf("Glaze") + 1);
     expect(titles.indexOf("Lighting")).toBe(titles.indexOf("Fracture") + 1);
     expect(backgroundIndex).toBeGreaterThan(-1);

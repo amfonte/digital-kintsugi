@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import { buildFracture } from "./kintsugi/fracture";
 import { crackBranching, shardsPerStrike } from "./kintsugi/scene";
+import { vesselPresetIds } from "./kintsugi/vessel-library";
 import { createVesselSurfaces } from "./kintsugi/vessel-profile";
 
 describe("kintsugi vessel interior lighting", () => {
   it("kintsugi acceptance: looking into a vessel, inner glaze faces the ceiling lights", () => {
-    const fracture = buildFracture(createVesselSurfaces(), {
+    for (const id of vesselPresetIds) {
+    const fracture = buildFracture(createVesselSurfaces(id), {
       branching: crackBranching,
       density: shardsPerStrike,
       impacts: [],
@@ -67,8 +69,9 @@ describe("kintsugi vessel interior lighting", () => {
       }
     }
 
-    expect(wellTriangles).toBeGreaterThan(20);
-    expect(wellFacingDown).toBe(0);
-    expect(wellDisagree).toBe(0);
+    expect(wellTriangles, id).toBeGreaterThan(20);
+    expect(wellFacingDown, id).toBe(0);
+    expect(wellDisagree, id).toBe(0);
+    }
   });
 });

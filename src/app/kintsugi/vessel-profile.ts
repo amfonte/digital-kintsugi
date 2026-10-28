@@ -1,3 +1,6 @@
+import { createLatheVesselSurfaces } from "./vessel-lathe";
+import { defaultVesselPresetId, isVesselPresetId } from "./vessel-library";
+
 export type SurfaceSample = {
   nx: number;
   ny: number;
@@ -9,7 +12,41 @@ export type SurfaceSample = {
 
 export type Point3 = { x: number; y: number; z: number };
 
+export type VesselMetrics = {
+  centerY: number;
+  height: number;
+  maxRadius: number;
+  // "cap" packs fracture rings into a small curved pole (bowl foot). "disc"
+  // is camera/glaze metadata for flat wells. The frozen cutter always fans
+  // the pole at s = 0; these fields do not change that.
+  poleSampling: "cap" | "disc";
+  unwrap: "bowl-arc" | "radial";
+  // Fracture does not read these names. The plate copies meridianFromGrid onto
+  // gridMeridian, which is the optional ring map the cutter uses.
+  wellFloorS?: number;
+  meridianFromGrid?: (u: number) => number;
+  thetaSegments?: number;
+  sSegments?: number;
+};
+
+export {
+  discVesselSSegments,
+  discVesselThetaSegments,
+  vaseVesselSSegments,
+} from "./vessel-grid";
+
+export type HandleSurfaces = {
+  innerAt: (u: number, v: number) => SurfaceSample;
+  innerFast: (u: number, v: number) => SurfaceSample;
+  innerPoint: (u: number, v: number) => Point3;
+  midpointAt: (u: number, v: number) => Point3;
+  outerAt: (u: number, v: number) => SurfaceSample;
+  outerFast: (u: number, v: number) => SurfaceSample;
+  outerPoint: (u: number, v: number) => Point3;
+};
+
 export type VesselSurfaces = {
+  handle?: HandleSurfaces;
   innerAt: (theta: number, s: number) => SurfaceSample;
   // Fast sample: wobbled position + analytic (ideal-arc) normal, skipping the
   // finite-difference normal. Enough to orient a decal whose own shading normal
@@ -18,12 +55,16 @@ export type VesselSurfaces = {
   // Position-only accessors (no normal at all), for the many cheap distance
   // samples the gold field takes before it ever needs a normal.
   innerPoint: (theta: number, s: number) => Point3;
+  metrics: VesselMetrics;
   midpointAt: (theta: number, s: number) => Point3;
   outerAt: (theta: number, s: number) => SurfaceSample;
   outerFast: (theta: number, s: number) => SurfaceSample;
   outerPoint: (theta: number, s: number) => Point3;
   rimAt: (theta: number, t: number) => SurfaceSample;
   rimPoint: (theta: number, t: number) => Point3;
+  // Optional plate/vase ring map. Absent on the bowl, which keeps the pole warp.
+  gridMeridian?: (u: number) => number;
+  gridSegments?: number;
 };
 
 // Analytic bowl silhouette: both skins are vertically scaled circular arcs in
@@ -312,7 +353,22 @@ function profileSample(
   return { nx, ny, nz, x: point.x, y: point.y, z: point.z };
 }
 
-export function createVesselSurfaces(): VesselSurfaces {
+const bowlMetrics: VesselMetrics = {
+  centerY: rimHeight * 0.5,
+  height: rimHeight,
+  maxRadius: outerRimRadius,
+  poleSampling: "cap",
+  unwrap: "bowl-arc",
+};
+
+export function createVesselSurfaces(presetId: string = defaultVesselPresetId): VesselSurfaces {
+  const id = isVesselPresetId(presetId) ? presetId : defaultVesselPresetId;
+  const lathe = createLatheVesselSurfaces(id);
+
+  if (lathe) {
+    return lathe;
+  }
+
   const outerAt = (theta: number, s: number): SurfaceSample =>
     profileSample(outerProfile, theta, s, 1);
 
@@ -439,6 +495,7 @@ export function createVesselSurfaces(): VesselSurfaces {
     innerAt,
     innerFast,
     innerPoint,
+    metrics: bowlMetrics,
     midpointAt,
     outerAt,
     outerFast,

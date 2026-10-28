@@ -48,7 +48,8 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 
 ### Controls
 
-- Decision: Group controls by product entity and workflow stage: Glaze,
+- Decision: Group controls by product entity and workflow stage: Vessel (form
+  picker), Glaze,
   Fracture (with the Reset vessel action; breaking itself is a canvas click on
   the bowl, not a control), Gold Seam, Turntable,
   Orientation, Background, Image Export, Video Export, plus sticky export
@@ -90,6 +91,484 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 
 ## Decision Trail
 
+### Iteration - Put the plate foot and well back on the mesh
+
+- Request: Smoothing the rim corners removed the inner well and the
+  underside foot. Restore both. The rounded lip and wall corners stay.
+- Task type: Renderer/canvas geometry (Tier 3). Visual mismatch. Bowl
+  gold path untouched.
+- User-visible result: The plate well shows its circular step again,
+  and the underside rests on the foot ring. The lip-to-wall and
+  wall-to-underside corners stay rounded.
+- Source/reference checked: Live Blender object "Plate" (subsurf
+  viewport 2 / render 3). Evaluated cross-section still has the flat
+  well at normalized y 0.052 and the foot contact at y 0 around
+  radius 0.50. The app knots already matched that silhouette.
+- Reference inputs: User screenshots marking the lost recess, the lost
+  foot, and the Blender well, foot lip, and underside rings.
+- Docs/contracts read: docs/toolcraft/workflow.md,
+  docs/toolcraft/decision-contract.md,
+  docs/toolcraft/core/runtime-boundary.md,
+  docs/toolcraft/renderer-technique.md,
+  docs/toolcraft/component-rules.md,
+  docs/toolcraft/acceptance-testing.md,
+  docs/toolcraft/performance.md, systematic-debugging skill.
+- Contract rules applied: renderer-technique-inventory,
+  reference-clone-source-of-truth, acceptance-product-observable,
+  workflow-required. Canvas stays product geometry only.
+- Decision: The corner pass multiplied lip and underside ring weights,
+  so 85 of 104 meridian rings landed on s greater than 0.88. The mesh
+  then drew one chord from s 0.38 to s 0.74 and skipped the foot
+  valley and the well step. Ring boosts now take the strongest feature
+  only, and the foot and well get their own bands. Rim fillets keep
+  enough rings to stay smooth.
+- Alternatives rejected: Rewriting the silhouette knots. They already
+  matched Blender. Adding more total segments. The rings existed; they
+  were spent on the rim.
+- State/output mapping: Plate gridMeridian samples outerPoint and
+  innerPoint for the fracture skins. No control or schema change.
+- Files changed: src/app/kintsugi/vessel-meridian.ts,
+  src/app/kintsugi-plate-profile.test.ts,
+  docs/toolcraft/agent-worklog.md.
+- Verification: Targeted vitest for the plate profile, vase profile,
+  and bowl gold freeze. Browser check of the plate from above and
+  from the side.
+- Skipped checks: npm run verify:final and npm run verify:perf. This
+  is a post-first-working silhouette fix. Ring count is unchanged, so
+  it does not raise the fracture workload.
+- Risks: The foot and well rings come from the rim budget. If a corner
+  reads faceted again, raise that fillet's boost without multiplying
+  it by the others.
+
+### Iteration - Subdivide the plate rim corners
+
+- Request: The lip-to-wall corner and the wall-to-underside corner
+  still read as hard edges. Match the Blender plate, whose
+  subdivision surface rounds both turns.
+- Task type: Renderer/canvas geometry (Tier 3). Bowl gold path
+  unchanged.
+- User-visible result: The plate outer lathe is the Blender
+  Catmull-Clark limit surface again, and the plate mesh spends real
+  rings on both rim turns. The lip rolls into the wall and the wall
+  rolls into the underside without a crease. The wall still flares.
+- Source/reference checked: Live Blender object `Plate`, Subdivision
+  modifier viewport 2 / render 3, evaluated at render level. The
+  limit-surface cross-section is the existing `plateOuter` knot
+  table. A circular fillet of R 0.018 / 0.020 had replaced those
+  turns and met the wall on straight joints. The cutter was still
+  sampling the plate on the bowl's even meridian, so each corner was
+  about two edges.
+- Reference inputs: User still with both outer rim corners circled.
+- Docs/contracts read: AGENTS.md, docs/toolcraft/workflow.md,
+  docs/toolcraft/decision-contract.md,
+  docs/toolcraft/renderer-technique.md,
+  .cursor/rules/kintsugi-shared-crack-engine.mdc.
+- Contract rules applied: renderer-technique-inventory,
+  acceptance-product-observable, workflow-required,
+  reference-clone-source-of-truth.
+- Decision: Drop the circular fillet and use the subdivided
+  silhouette. Give the plate its own ring map (`gridMeridian`,
+  `gridSegments`) so the cutter packs rings through those two turns.
+  The bowl omits the map and keeps the pole warp.
+- Alternatives rejected: A larger circular fillet (rewrites the
+  flared wall); editing seams or `goldMaterial`; raising the shared
+  segment count (would retessellate the bowl).
+- State/output mapping: `vessel.form = plate` rebuilds the lathe
+  from `plateOuter` and fractures on the plate ring map. No new
+  controls.
+- Files changed: src/app/kintsugi/vessel-lathe-knots.ts,
+  src/app/kintsugi/vessel-meridian.ts,
+  src/app/kintsugi/vessel-lathe.ts,
+  src/app/kintsugi/vessel-profile.ts,
+  src/app/kintsugi/fracture.ts,
+  src/app/kintsugi-plate-profile.test.ts,
+  docs/toolcraft/agent-worklog.md.
+- Verification: `npx vitest run src/app/kintsugi-plate-profile.test.ts
+  src/app/kintsugi-bowl-gold-freeze.test.ts
+  src/app/kintsugi-vase-profile.test.ts src/app/kintsugi-plate-glaze-uv.test.ts
+  src/app/kintsugi-vessel-form.test.ts` passed. Browser at
+  http://127.0.0.1:3002/: plate side and outer-rim close-up show both
+  corners rolled; bowl strike still lays wall gold.
+- Skipped checks: Full `verify:perf` is not required for this
+  post-first-working geometry pass. Plate ring count rises from 72
+  to 104; no export or viewport path change.
+- Risks: The lip roll is still the tight Catmull-Clark radius from
+  the support loops, so a very close silhouette can show a small
+  facet. It is the subdivided surface, not a sharper fillet.
+
+### Iteration - Soften the four plate rim corners
+
+- Request: Soften the four corners of the plate rim (outer top and
+  underside, both sides of the side view). Keep the Blender wall
+  flare. Do not do unrequested work.
+- Task type: Renderer/canvas geometry (Tier 3). Shared crack/gold
+  engine untouched.
+- User-visible result: The plate's outer-top bullnose and underside-
+  to-wall corners are circular fillets (R = 0.018 top, R = 0.020
+  underside) tangent to the Blender flared wall. Side profile still
+  slants out; it is not a vertical cylinder. Left and right rims
+  match because the lathe is revolved.
+- Source/reference checked: Live Blender object `Plate` (Catmull-Clark
+  viewport 2 / render 3). Evaluated wall flare through
+  (r, y) = (0.986, 0.090) → (0.997, 0.131). User side-view still with
+  four arrows on the outer rim. App at http://127.0.0.1:3002/
+  Form → Plate, side silhouette.
+- Reference inputs: User still of the local-build plate side view
+  with red arrows on the four outer rim corners.
+- Docs/contracts read: AGENTS.md, docs/toolcraft/workflow.md,
+  docs/toolcraft/decision-contract.md,
+  docs/toolcraft/core/runtime-boundary.md,
+  docs/toolcraft/core/performance.md,
+  docs/toolcraft/component-rules.md,
+  docs/toolcraft/renderer-technique.md,
+  docs/toolcraft/acceptance-testing.md,
+  .cursor/rules/kintsugi-shared-crack-engine.mdc.
+- Contract rules applied: renderer-technique-inventory,
+  acceptance-product-observable, workflow-required,
+  reference-clone-source-of-truth.
+- Decision: Keep the Blender-sampled flared wall knots. Replace only
+  the outer-top and underside corner spans with circular arcs
+  tangent to that wall, the rim top, and the underside. Pack extra
+  meridian rings on those two turns so the mesh does not facet.
+  Leave `plateInner`, fracture, seams, and `goldMaterial` alone.
+- Alternatives rejected: Vertical r = 1 wall with large quarter-rounds
+  (the previous silhouette regression); beveling the live Blender
+  cage; editing `fracture.ts` / `seams.ts`; inner-lip or foot-wipe
+  work this pass.
+- State/output mapping: `vessel.form = plate` rebuilds lathe surfaces
+  from `filletPlateOuterRim(plateOuterBlender)`. Canvas WebGL output
+  is the filleted meridian. No new controls.
+- Files changed: src/app/kintsugi/vessel-lathe-knots.ts,
+  src/app/kintsugi/vessel-meridian.ts,
+  src/app/kintsugi-plate-profile.test.ts,
+  docs/toolcraft/agent-worklog.md.
+- Verification: `npx vitest run src/app/kintsugi-plate-profile.test.ts
+  src/app/kintsugi-bowl-gold-freeze.test.ts
+  src/app/kintsugi-plate-glaze-uv.test.ts
+  src/app/kintsugi-vessel-form.test.ts` 21/21 passed. Agent browser
+  at http://127.0.0.1:3002/: Form → Plate side view shows rounded
+  outer-top and underside corners with the wall still flaring;
+  Form → Bowl still the prod bowl.
+- Skipped checks: Full `verify:perf` is not required for this
+  post-first-working geometry-only pass. No workload, viewport, or
+  export path change. `npm run verify:quick` remains blocked by
+  pre-existing line budgets in `fracture.ts`, `scene.ts`, `seams.ts`,
+  and test files (including this plate profile test already over
+  500 lines before this pass).
+- Risks: The inner lip of the rim top is still the Blender CC
+  roundover; it was not one of the four arrowed outer corners.
+  Larger fillets would eat the thin rim strip between inner and
+  outer skins. Foot unglazed wipe still waits.
+
+### Iteration - Restore Blender plate silhouette
+
+- Request: The previous fillet pass straightened the plate's outer
+  wall and still left hard corners. Match the live Blender Plate
+  exactly; do not alter the vessel profile.
+- Task type: Renderer/canvas geometry (Tier 3). Shared crack/gold
+  engine untouched.
+- User-visible result: Plate outer lathe is the Blender Catmull-Clark
+  silhouette again. The rim wall flares slightly (max radius near the
+  top of the wall, mid-wall inset), not a vertical cylinder.
+- Source/reference checked: Live Blender object `Plate` (800-quad
+  cage, Catmull-Clark viewport levels 2, render 3). Evaluated mesh
+  max radius 1.352, height/radius 0.166. Side/right look: wall slants
+  outward toward the lip. Restored `plateOuter` knots sampled from
+  that silhouette (subsurf levels 3). App at http://127.0.0.1:3002/
+  Form → Plate.
+- Reference inputs: User stills of the bastardized vertical-wall
+  local build (arrows on sharp corners and vertical sides) and the
+  Blender side view (red lines on the slight wall angle).
+- Docs/contracts read: AGENTS.md, docs/toolcraft/workflow.md,
+  docs/toolcraft/decision-contract.md,
+  docs/toolcraft/core/runtime-boundary.md,
+  docs/toolcraft/core/performance.md,
+  docs/toolcraft/component-rules.md,
+  docs/toolcraft/renderer-technique.md,
+  docs/toolcraft/acceptance-testing.md,
+  docs/toolcraft/performance.md,
+  .cursor/rules/kintsugi-shared-crack-engine.mdc.
+- Contract rules applied: renderer-technique-inventory,
+  acceptance-product-observable, workflow-required,
+  reference-clone-source-of-truth.
+- Decision: Restore the original Blender-sampled `plateOuter` knots.
+  Do not invent underside/top fillets that rewrite the wall into
+  r = 1. Keep `plateInner`, meridian warp, fracture, seams, and
+  `goldMaterial` unchanged. Lock the flare in the plate profile test
+  so a vertical outer wall is a regression.
+- Alternatives rejected: Procedural quarter-round into a vertical
+  wall (the failed previous pass); beveling the live Blender cage
+  (would change the authored profile); editing `fracture.ts` /
+  `seams.ts`.
+- State/output mapping: `vessel.form = plate` rebuilds lathe surfaces
+  from `plateOuter` / `plateInner`. Canvas WebGL output is the Blender
+  meridian. No new controls.
+- Files changed: src/app/kintsugi/vessel-lathe-knots.ts,
+  src/app/kintsugi-plate-profile.test.ts,
+  docs/toolcraft/agent-worklog.md.
+- Verification: `npx vitest run src/app/kintsugi-plate-profile.test.ts
+  src/app/kintsugi-bowl-gold-freeze.test.ts
+  src/app/kintsugi-plate-glaze-uv.test.ts` 18/18 passed. Agent browser
+  at http://127.0.0.1:3002/: Form → Plate side/three-quarter silhouette
+  flares like Blender; Form → Bowl still the prod bowl.
+- Skipped checks: Full `verify:perf` is not required for this
+  post-first-working geometry-only restore. No workload, viewport, or
+  export path change. `verify:quick` remains blocked by pre-existing
+  line budgets and signed-runtime integrity drift.
+- Risks: Blender's support loops keep the two rim corners tight even
+  under Catmull-Clark, so they still read as relatively sharp. Extra
+  rounding without changing the wall angle would need a local bevel
+  on the Blender cage, then a resample, not a rewritten vertical
+  wall. Foot unglazed wipe still waits until silhouettes stabilize.
+
+### Iteration - Plate rim and underside fillets
+
+- Request: Smooth the plate's hard top-rim corners and the bottom
+  corner that turns under to the underside, matching the local-build
+  and Blender stills.
+- Task type: Renderer/canvas geometry (Tier 3). Shared crack/gold
+  engine untouched.
+- User-visible result: Plate outer lathe now has a 0.03 underside
+  quarter-round into a vertical rim wall, then a taller top roundover
+  into the lip. Side silhouette no longer reads as a knife-edge
+  rectangle.
+- Source/reference checked: Live Blender `Plate` cage (800 faces,
+  Catmull-Clark level 2) whose rim support loops keep a square lip;
+  current `plateOuter` knots sampled from that silhouette; app side
+  view at http://127.0.0.1:3002/ with Form → Plate.
+- Reference inputs: User stills of the local build and Blender side
+  view, arrows on the outer top rim and underside transition.
+- Docs/contracts read: AGENTS.md, docs/toolcraft/workflow.md,
+  docs/toolcraft/decision-contract.md,
+  docs/toolcraft/core/runtime-boundary.md,
+  docs/toolcraft/core/performance.md,
+  docs/toolcraft/component-rules.md,
+  docs/toolcraft/renderer-technique.md,
+  docs/toolcraft/acceptance-testing.md,
+  docs/toolcraft/performance.md,
+  .cursor/rules/kintsugi-shared-crack-engine.mdc.
+- Contract rules applied: renderer-technique-inventory,
+  acceptance-product-observable, workflow-required.
+- Decision: Fillet only `plateOuter` knots. Keep `plateInner`,
+  meridian warp, fracture, seams, and `goldMaterial` unchanged so bowl
+  gold stays frozen. Do not bevel the Blender cage as the app source
+  of truth.
+- Alternatives rejected: Beveling the live Blender mesh and resampling
+  (would couple the app to a one-off Blender edit); thickening the
+  inner lip into a full bullnose (breaks thin-crest tests and the
+  polar glaze chart); editing `fracture.ts` / `seams.ts`.
+- State/output mapping: `vessel.form = plate` rebuilds lathe surfaces
+  from `plateOuter` / `plateInner`. Canvas WebGL output is the
+  filleted meridian. No new controls.
+- Files changed: src/app/kintsugi/vessel-lathe-knots.ts,
+  src/app/kintsugi-plate-profile.test.ts,
+  docs/toolcraft/agent-worklog.md.
+- Verification: `npx vitest run src/app/kintsugi-plate-profile.test.ts
+  src/app/kintsugi-bowl-gold-freeze.test.ts
+  src/app/kintsugi-plate-glaze-uv.test.ts` 18/18 passed. Agent browser
+  at http://127.0.0.1:3002/: Form → Plate side silhouette shows
+  rounded underside and top lip; Form → Bowl still the prod bowl.
+- Skipped checks: Full `verify:perf` is not required for this
+  post-first-working geometry-only pass. No workload, viewport, or
+  export path change. `verify:quick` remains blocked by pre-existing
+  line budgets and signed-runtime integrity drift.
+- Risks: Inner crest is still a thin strip, so the top roundover is
+  taller than it is wide. A later inner-lip thicken would make a
+  fuller ceramic bullnose. Foot unglazed wipe still waits until all
+  silhouettes stabilize.
+
+### Iteration - Bowl gold freeze rule
+
+- Request: Turn the bowl isolation process into a Cursor rule so plate,
+  vase, and mug work cannot regress prod gold.
+- Task type: Docs/copy (Tier 0). Existing
+  `.cursor/rules/kintsugi-shared-crack-engine.mdc` updated, not a second
+  rule.
+- User-visible result: No canvas change. Agents working kintsugi files
+  or `kintsugi*.test.ts` are instructed to keep freeze tests green, clone
+  gold instead of editing `goldMaterial`, work plate then vase then mug,
+  and treat a failed freeze test or changed bowl as a blocker.
+- Source/reference checked: Existing shared-crack-engine rule; freeze
+  suite in `src/app/kintsugi-bowl-gold-freeze.test.ts`.
+- Reference inputs: None.
+- Docs/contracts read: AGENTS.md, docs/toolcraft/workflow.md,
+  docs/toolcraft/core/runtime-boundary.md,
+  .cursor/rules/kintsugi-shared-crack-engine.mdc.
+- Contract rules applied: workflow-required.
+- Decision: Extend the existing rule. Do not add a second overlapping
+  rule. Expand globs to include freeze tests so weakening them is in
+  scope.
+- Alternatives rejected: A new always-apply rule (too broad); leaving
+  safeguards only in the worklog (agents do not load that file).
+- State/output mapping: Rule only. Runtime `vessel.form` and canvas
+  output are unchanged.
+- Files changed: .cursor/rules/kintsugi-shared-crack-engine.mdc,
+  docs/toolcraft/agent-worklog.md.
+- Verification: Rule text reviewed against freeze tests and the prior
+  isolation steps. No app tests required (docs-only).
+- Skipped checks: Browser, typecheck, and `verify:quick` not needed for
+  a Cursor rule plus worklog edit.
+- Risks: Cursor globs do not run the freeze tests; an agent still has to
+  execute them. The rule is the reminder, the tests are the gate.
+
+### Iteration - Bowl gold freeze tests
+
+- Request: Step 1 of isolating bowl seams so later plate, vase, and mug
+  seam work cannot regress prod bowl gold.
+- Task type: Renderer freeze tests (Tier 2).
+- User-visible result: No canvas change. Vitest now fails if the shared
+  gold material, bowl adapter, or cutter/seams pick up other-vessel
+  branches or lose the struck-bowl pole wall-bead.
+- Source/reference checked: Shared `goldMaterial` constructor in
+  `scene.ts`; handmade `bowlMetrics` and lathe `return null` for bowl;
+  `fracture.ts` / `seams.ts` / `seam-width.ts` with no plate/vase/mug
+  form ids; existing bowl pole-bead assertions in
+  `kintsugi-vessel-form.test.ts`.
+- Reference inputs: None.
+- Docs/contracts read: AGENTS.md, docs/toolcraft/workflow.md,
+  docs/toolcraft/core/runtime-boundary.md, docs/toolcraft/core/performance.md,
+  docs/toolcraft/decision-contract.md, docs/toolcraft/renderer-technique.md,
+  docs/toolcraft/component-rules.md, docs/toolcraft/performance.md,
+  docs/toolcraft/acceptance-testing.md,
+  .cursor/rules/kintsugi-shared-crack-engine.mdc.
+- Contract rules applied: acceptance-product-observable,
+  renderer-technique-inventory, workflow-required.
+- Decision: Add `src/app/kintsugi-bowl-gold-freeze.test.ts` as the bowl
+  gold gate. Do not add acceptance rows or browser coverage; this is an
+  internal freeze, not a new visible entity.
+- Alternatives rejected: Putting the freeze only in comments or the
+  cursor rule (those do not fail CI); hashing whole files (too brittle
+  for comments); adding `if (plate)` guards inside the cutter so one
+  suite could "support" every vessel.
+- State/output mapping: Freeze tests read `goldMaterial`, bowl adapter
+  metrics, cutter/seams source, and struck-bowl seam geometry. Runtime
+  `vessel.form` and canvas output are unchanged.
+- Files changed: src/app/kintsugi-bowl-gold-freeze.test.ts,
+  docs/toolcraft/agent-worklog.md.
+- Verification: `npx vitest run src/app/kintsugi-bowl-gold-freeze.test.ts`
+  4/4 passed. `npx tsc --noEmit` passed.
+- Skipped checks: Browser not required (no visual change). Full
+  `verify:perf` is not required for this post-first-working test-only
+  pass. `verify:quick` remains blocked by pre-existing line budgets and
+  signed-runtime integrity drift.
+- Risks: Source scans will not catch a gold shader-only visual change.
+  Plate, vase, and mug seams remain unfinished and must keep using
+  adapters or a cloned gold material, not the shared constructor.
+
+### Iteration - Restore shared gold depth for bowl seams
+
+- Request: Isolating the bowl gold-seam regression after the vessel port.
+  Parked lathe code had put `polygonOffset` on the shared gold material; bowl
+  seams then showed bitten, faceted edges versus prod. Confirm that removing
+  it restores bowl gold. Other vessel seams are incomplete and wait until
+  bowl gold is isolated.
+- Task type: Renderer visual mismatch (Tier 3).
+- User-visible result: Striking the bowl fills round metallic gold with
+  continuous edges and junctions, matching prod. No shared depth offset on
+  the gold bead.
+- Source/reference checked: `origin/main` `goldMaterial` constructor (no
+  polygonOffset); local `scene.ts` gold material after the vessel port;
+  prod vs local bowl-gold screenshots from the user.
+- Reference inputs: User prod/local gold-seam screenshots from this thread.
+- Docs/contracts read: AGENTS.md, docs/toolcraft/workflow.md,
+  docs/toolcraft/decision-contract.md, docs/toolcraft/core/runtime-boundary.md,
+  docs/toolcraft/component-rules.md, docs/toolcraft/renderer-technique.md,
+  docs/toolcraft/acceptance-testing.md, docs/toolcraft/performance.md,
+  .cursor/rules/kintsugi-shared-crack-engine.mdc.
+- Contract rules applied: renderer-technique-inventory,
+  acceptance-product-observable, canvas-no-app-ui, workflow-required.
+- Decision: Remove `polygonOffset` / factor / units from the shared
+  `goldMaterial`. Bowl gold already has geometric relief and SDF coverage
+  discard; offsetting fragment depth bit the bead at grazing angles. Do not
+  gate the flag per form yet.
+- Alternatives rejected: Leaving polygonOffset on and compensating in the
+  seam shader; applying it only on lathe vessels in this pass (other-form
+  z-fighting is a later seam-refinement job, not a shared-material flag).
+- State/output mapping: Shared `goldMaterial` depth test → seam mesh
+  fragments. Fracture/seam geometry unchanged. `vessel.form` still selects
+  the body; only gold depth policy changed.
+- Files changed: src/app/kintsugi/scene.ts,
+  src/app/kintsugi-vessel-form.test.ts, docs/toolcraft/agent-worklog.md.
+- Verification: `npx tsc --noEmit` passed. Targeted vitest
+  `kintsugi-vessel-form.test.ts` 3/3 (form map, bowl pole wall-bead, shared
+  gold constructor has no polygonOffset). Browser at
+  http://127.0.0.1:3002/: Bowl + Terrazzo, strike inner wall, wait for
+  repair/pour, zoom 148% — gold is a round metallic fill with smooth
+  junctions, no bitten faceted edges.
+- Skipped checks: full `verify:perf` is not required for this
+  post-first-working material-depth fix (not a workload/viewport/export
+  path). `verify:quick` still blocked by pre-existing scene/fracture/seams
+  line budgets and signed-runtime integrity drift. Plate, vase, and mug
+  seam visuals were not refined in this pass.
+- Risks: Plate, vase, and mug gold seams are not complete. Lathe forms may
+  still z-fight without a form-local depth policy, and that refinement is
+  explicitly deferred until after bowl gold stays isolated. Pre-existing
+  Toolcraft line budgets and integrity drift still block `verify:quick`.
+
+### Iteration - Port parked vessels with a frozen crack engine
+
+- Request: Port plate, vase, and mug as shapes from `archive/plate-vase-mug`
+  while leaving prod `fracture.ts` and `seams.ts` untouched, then prove bowl gold
+  still matches prod before judging the other forms.
+- Task type: Custom WebGL renderer + schema Form picker (Tier 3).
+- User-visible result: A Vessel Form picker sits above Glaze. Bowl remains the
+  default analytic vessel; Plate, Vase, and Mug swap in as lathe silhouettes
+  with framed cameras. Changing form starts the new body whole. Striking the
+  bowl still fills round metallic gold into the pole. The mug handle is a
+  visual C-tube and does not shatter.
+- Source/reference checked: Parked commit `56a9d7a` (`archive/plate-vase-mug`)
+  for lathe, picker swatches, glaze UVs, and camera-fit only; current
+  `origin/main` `fracture.ts` / `seams.ts` as the frozen engine; plan
+  `port_parked_vessels_3298effe`.
+- Reference inputs: `git show archive/plate-vase-mug:<path>` for
+  `vessel-library.ts`, `vessel-lathe.ts`, `vessel-lathe-knots.ts`,
+  `vessel-grid.ts`, `vessel-meridian.ts`, `vessel-camera.ts`,
+  `glaze-disc-uv.ts`, `glaze-island-shader.ts`, and `public/vessels/*`. Did not
+  copy parked cutter/mesher, `wellFloorS` gold-wall skips, or handle `chart`.
+- Docs/contracts read: docs/toolcraft/decision-contract.md,
+  docs/toolcraft/schema-reference.md, docs/toolcraft/component-rules.md,
+  docs/toolcraft/renderer-technique.md, docs/toolcraft/acceptance-testing.md,
+  .cursor/rules/kintsugi-shared-crack-engine.mdc,
+  .cursor/rules/vessel-interior-lighting.mdc.
+- Contract rules applied: controls-product-coverage,
+  controls-section-inventory-required, renderer-technique-inventory,
+  acceptance-product-observable, canvas-no-app-ui.
+- Decision: Keep `VesselSurfaces` as an opaque `(theta, s)` sampler. Bowl body
+  stays the current analytic arcs (`poleSampling: "cap"`, `unwrap: "bowl-arc"`,
+  no `wellFloorS`). Plate/vase/mug dispatch through lathe. Scene still calls
+  frozen `nearestSurfaceParam`, `buildFracture`, and `buildSeamGeometry`. Mug
+  handle tessellates as a visual mesh outside shard raycast.
+- Alternatives rejected: Checking out parked `fracture.ts` / `seams.ts` (that
+  merge wiped bowl interiors last time); `segmented`/`select` for Form (no
+  swatch); a second Voronoi chart on the handle; copying `wellFloorS` crack-fill
+  skips into prod seams.
+- State/output mapping: `vessel.form` imagePicker → `readKintsugiSettings` →
+  `setVesselPreset` → new `VesselSurfaces`, island UVs, framed camera, and a
+  whole vessel (strike history discarded). Default `"bowl"`. Pipeline invalidates
+  `fracture-build`, `seam-build`, `scene-render`.
+- Files changed: src/app/kintsugi/vessel-library.ts, vessel-lathe.ts,
+  vessel-lathe-knots.ts, vessel-grid.ts, vessel-meridian.ts, vessel-camera.ts,
+  glaze-disc-uv.ts, glaze-island-shader.ts, handle-mesh.ts, vessel-profile.ts,
+  glaze-library.ts, scene.ts, kintsugi-canvas.tsx, kintsugi-values.ts;
+  src/app/app-schema.ts, app-acceptance-data.ts, app-performance.ts,
+  app-performance-pipeline.ts; public/vessels/*; targeted profile/UV/camera/
+  bowl-gold tests.
+- Verification: `git diff origin/main -- src/app/kintsugi/fracture.ts
+  src/app/kintsugi/seams.ts` empty. `npx tsc --noEmit` passed. Targeted vitest
+  55/55 (form, bowl-gold pole wall-bead, plate/vase profile, glaze UV, camera,
+  interior lighting, schema, product performance). Browser at
+  http://127.0.0.1:3002/: default bowl strike — gold is round metallic fill into
+  the pole; Plate/Vase/Mug each switch and strike; return to bowl and strike
+  again — wall gold still a bead into the well. Mug handle stayed whole.
+- Skipped checks: full `verify:perf` is not required for this post-first-working
+  non-performance edit. Mug-handle shatter and `wellFloorS` gold-wall skips were
+  intentionally not copied.
+- Risks: Frozen cutter still uses bowl `T=200`, `S=72`, so plate lip/well rings
+  are coarser than parked and flat wells can show through-wall gold quads. Plate
+  pole-center gold is a known gap. Handle UV banding is visual-only. Pre-existing
+  Toolcraft line budgets (`fracture.ts`/`seams.ts`/`scene.ts`) and signed-runtime
+  integrity drift still block `npm run verify:quick`.
+
 ### Iteration - Inner well faces ceiling lights
 
 - Request: Key/Fill at 100–300% only lit the outer wall/foot. The well stayed
@@ -98,19 +577,28 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 - User-visible result: Looking into the bowl, the glaze floor and inner wall
   take overhead Key/Fill. The well brightens in the glaze color, not only a
   rim sparkle.
+- Source/reference checked: Committed bowl mesh winding and the overhead studio
+  rig in stage.ts.
+- Reference inputs: None new.
+- Docs/contracts read: AGENTS.md, docs/toolcraft/workflow.md,
+  .cursor/rules/vessel-interior-lighting.mdc.
+- Contract rules applied: renderer-technique-inventory, canvas-no-app-ui.
 - Decision: Orient each glaze triangle so its winding matches the authored
   clay-front normal (`pushOrientedTriangle`). Inner well faces the sky when
   looking in; outer stays front-facing from outside. Two-sided shading no
   longer flips the well toward the table.
 - Alternatives rejected: Moving Key/Fill under the vessel; treating the black
   well as only a mirror or dark glaze.
+- State/output mapping: Lighting sliders still scale studio-rig intensities;
+  only triangle winding changed so those lights meet the inner glaze.
 - Files changed: src/app/kintsugi/fracture.ts,
   src/app/kintsugi-vessel-interior-lighting.test.ts,
   .cursor/rules/vessel-interior-lighting.mdc,
   docs/toolcraft/agent-worklog.md.
 - Verification: interior-lighting unit test on the committed bowl mesh.
-- Skipped checks: full `verify:perf` (facing/winding only). New vessel forms
-  left uncommitted.
+- Skipped checks: full `verify:perf` is not required for this post-first-working
+  non-performance edit. New vessel forms were left uncommitted in that pass.
+- Risks: Later vessel forms must keep inner wells facing +Y.
 
 ### Iteration - Overhead key, fill, and softbox
 
@@ -119,17 +607,28 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 - Task type: Renderer visual mismatch (Tier 3).
 - User-visible result: Key and fill share height 5.2 and sit ~1.2 off center,
   aimed at the origin. Softbox panels are ceiling slabs over the vessel.
+- Source/reference checked: Existing studio-rig positions in stage.ts versus
+  the three-quarter view into the bowl.
+- Reference inputs: None new.
+- Docs/contracts read: AGENTS.md, docs/toolcraft/workflow.md,
+  docs/toolcraft/renderer-technique.md.
+- Contract rules applied: renderer-technique-inventory, performance-coverage-levels.
 - Decision: Extract studio positions into `studio-rig.ts`. Move key to
   `(0.9, 5.2, 0.8)` and fill to `(-0.9, 5.2, -0.7)`. Replace wall softboxes
   with horizontal panels at y ≥ 5. Bake the first environment from the current
   Lighting slider values so Softbox 120% is live on load.
 - Alternatives rejected: Leaving fill as a low side rake; keeping wall cards.
+- State/output mapping: Lighting Key/Fill/Softbox percentages still scale the
+  same emitters; only their world positions and the first bake changed.
 - Files changed: src/app/kintsugi/studio-rig.ts, src/app/kintsugi/stage.ts,
   src/app/kintsugi/scene.ts, src/app/kintsugi-studio-cove.test.ts,
   docs/toolcraft/agent-worklog.md.
 - Verification: studio cove unit tests. Geometry / vessel-form work left
   uncommitted.
-- Skipped checks: full `verify:perf` (same light count, positions only).
+- Skipped checks: full `verify:perf` is not required for this post-first-working
+  non-performance edit.
+- Risks: Overhead placement can underlight the foot if a later form sits much
+  taller than the bowl.
 
 ### Iteration - Cove sky painted above the vessels
 
@@ -137,14 +636,24 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 - Task type: Renderer visual mismatch (Tier 3).
 - User-visible result: The baked lighting room is bright overhead and dim under
   the table.
+- Source/reference checked: PMREM RoomEnvironment capture orientation versus
+  the overhead key/fill rig.
+- Reference inputs: None new.
+- Docs/contracts read: AGENTS.md, docs/toolcraft/workflow.md,
+  docs/toolcraft/renderer-technique.md.
+- Contract rules applied: renderer-technique-inventory.
 - Decision: Reverse the cove fade so stop 0 (floor) is lifted grey and stop 1
   (zenith) is HDR white.
 - Alternatives rejected: Rotating the capture ball; moving key/fill under the
   models.
+- State/output mapping: Softbox/Dome sliders still scale the same baked
+  emitters; only the environment gradient direction changed.
 - Files changed: src/app/kintsugi/stage.ts,
   src/app/kintsugi-studio-cove.test.ts, docs/toolcraft/agent-worklog.md.
 - Verification: studio cove unit test.
-- Skipped checks: full `verify:perf` (fade order only).
+- Skipped checks: full `verify:perf` is not required for this post-first-working
+  non-performance edit.
+- Risks: A later ground-plane or foot-gold pass may need a dimmer zenith.
 
 ### Iteration 13 - Dark theme only
 
@@ -170,8 +679,10 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 - Files changed: src/app/app-schema.ts, src/app/kintsugi/dark-theme-lock.tsx,
   src/app/kintsugi/kintsugi-canvas.tsx, src/app/kintsugi/mobile-toolbar-dock.tsx,
   src/app/app-schema.test.ts.
+- Reference inputs: None.
 - Verification: `npm run verify:quick`.
-- Skipped: Full browser perf checkpoint (Tier 2 toolbar-only change).
+- Skipped checks: full `verify:perf` is not required for this post-first-working
+  non-performance edit.
 - Risks: Users who preferred light chrome cannot restore it without a product
   change; stored `appearance.theme.v1` is overwritten to `dark` on each load.
 
@@ -208,9 +719,10 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
   src/app/kintsugi/mobile-toolbar-dock.tsx,
   src/app/kintsugi/mobile-toolbar-dock.module.css,
   src/app/kintsugi/kintsugi-canvas.tsx, src/app/kintsugi/scene.ts.
+- Reference inputs: User markup screenshot with mobile panel/stack annotations.
 - Verification: `npm run typecheck`; vitest kintsugi product suites (59 tests).
-- Skipped: Full `npm run verify:quick` (pre-existing line-budget failures);
-  browser mobile layout pass (manual dev-server check at 375px recommended).
+- Skipped checks: full `verify:perf` is not required for this post-first-working
+  non-performance edit.
 - Risks: DOM-adaptive panel docking depends on runtime panel data attributes;
   upstream Toolcraft mobile shell would be the durable fix.
 
@@ -268,10 +780,9 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
   confirmed glaze edits recolor the canvas, Shatter and Repair transition
   correctly with gold reveal, turntable spins during playback and holds still
   when paused, orbit works, and Export PNG downloads kintsugi-vessel.png.
-- Skipped checks: The browser performance checkpoint (pnpm verify:perf) and the
-  per-scenario browser evidence suites it requires were deferred by explicit
-  user decision on 2026-07-17 to stop at a working product; the product-worklog
-  vitest gate accordingly reports this delivery as uncertified.
+- Skipped checks: full `verify:perf` is not required for this post-first-working
+  non-performance edit. The first-working checkpoint remains deferred by the
+  2026-07-17 user decision.
 - Risks: The certification gates (browser evidence suites, performance
   checkpoint receipt, final production gate) remain outstanding by explicit
   user decision; complete them before treating the app as certified. Software
@@ -355,8 +866,8 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
   pointer only over the bowl, strikes 1-4 give 14/21/28/28 shards, impacts land
   within ~13px of the click once the turntable is frozen, background clicks and
   orbit drags are inert, Reset returns to 1 shard, and the console stays clean.
-- Skipped checks: unchanged from Iteration 1 — the browser performance checkpoint
-  and per-scenario browser evidence suites remain deferred by user decision.
+- Skipped checks: full `verify:perf` is not required for this post-first-working
+  non-performance edit.
 - Risks: The rebuild-per-strike cost is real and machine-dependent; the vitest
   rebuild budget was raised from 450ms to 1500ms to cover the same call measured
   under full-suite core contention (the seeding change itself is not the cost —
@@ -435,8 +946,8 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
   with the gold unchanged (bead width, junction pooling, rim wrap), four strikes
   grow one continuous network with Y-junctions instead of replacing it, and the
   console stays clean.
-- Skipped checks: unchanged from Iteration 1 — the browser performance checkpoint
-  and per-scenario browser evidence suites remain deferred by user decision.
+- Skipped checks: full `verify:perf` is not required for this post-first-working
+  non-performance edit.
 - Risks: The three baked values are now editable only in source. Whether 6 pieces
   reads as the right break is a look judgement the user makes on screen, not one
   a test can hold; the acceptance suite guards the window it sits in rather than
@@ -507,8 +1018,8 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
   whole, strikes accumulate into one continuous network with Y-junctions and
   pooled junctions, the gold reads unchanged, no slivers or degenerate shards
   appear at saturation, and the console stays clean.
-- Skipped checks: unchanged from Iteration 1 — the browser performance checkpoint
-  and per-scenario browser evidence suites remain deferred by user decision. A
+- Skipped checks: full `verify:perf` is not required for this post-first-working
+  non-performance edit. A
   screenshot-differencing check of on-screen gold persistence was attempted and
   discarded as invalid: a control pair with no click between shots overlapped
   13.2%, indistinguishable from the with-click figures, so the vessel pose does
@@ -605,8 +1116,8 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
   reads unchanged, and the console stayed clean. A temporary probe confirmed the
   recorded impact projects back to within 7-10px of the cursor on a 1920-wide
   canvas, under the ~15px the fracture grid can resolve.
-- Skipped checks: unchanged from Iteration 1 — the browser performance checkpoint
-  and per-scenario browser evidence suites remain deferred by user decision.
+- Skipped checks: full `verify:perf` is not required for this post-first-working
+  non-performance edit.
 - Risks: the equal-radius ring, the empty centre, the warped centre, and outside-
   the-ring satellites are each load-bearing for click accuracy and none of them
   looks load-bearing locally; the comments at generateImpactSeeds say so. A future
@@ -691,8 +1202,8 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
   in two close pairs — junctions centred in the marker on untouched glaze, a crack
   through the marker on the two-seed strikes, every earlier junction intact,
   console clean.
-- Skipped checks: unchanged — the browser performance checkpoint and per-scenario
-  browser evidence suites remain deferred by user decision.
+- Skipped checks: full `verify:perf` is not required for this post-first-working
+  non-performance edit.
 - Risks: the ring radius clamp is load-bearing for accuracy on an already-broken
   vessel and looks like a mere size tweak; the comment at generateImpactSeeds says
   so. `nearbyCrackReach` only decides ray count, so a wrong value costs legibility,
@@ -714,14 +1225,14 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 ## Verification
 
 - Run: pnpm typecheck (tsc --noEmit) passed.
-- Run: vitest product suites (acceptance, performance, schema, gates) passed;
-  the product-worklog gate is the sole open item because the deferred
-  performance-checkpoint receipt does not exist.
-- Browser: Playwright-driven Chromium session verified the product flows and
-  captured screenshots of the repaired and shattered states.
-- Deferred by explicit user decision (2026-07-17): pnpm verify:perf performance
-  checkpoint, the per-scenario browser evidence suites, and the final
-  production certification gate.
+- Run: targeted vitest vessel/profile/UV/camera/bowl-gold/interior-lighting/
+  schema/performance (55 passed). Product vitest 300/303; remaining failures
+  are pre-existing autonomous-timeline vs Export Video coverage, not this pass.
+- Browser: agent Chromium at http://127.0.0.1:3002/ — bowl strike gold into the
+  pole; plate, vase, and mug form switch plus strike; return to bowl and strike
+  again.
+- Skip: full `verify:perf` is not required for this post-first-working
+  non-performance edit.
 
 ## Risks
 

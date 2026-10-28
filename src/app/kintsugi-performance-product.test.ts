@@ -336,6 +336,29 @@ describe("kintsugi product performance", () => {
     ).toBeLessThan(rebuildBudgetMs);
   });
 
+  it("kintsugi perf: vessel form rebuilds geometry", () => {
+    expect(Object.values(kintsugiTargets)).toContain("vessel.form");
+    expect(
+      kintsugiRendererPipeline.interactionInvalidation.some(
+        (entry) =>
+          entry.targets.includes("vessel.form") &&
+          entry.invalidates.includes("fracture-build"),
+      ),
+    ).toBe(true);
+
+    const vase = createVesselSurfaces("vase");
+    const startedAt = performance.now();
+
+    buildFracture(vase, {
+      branching: crackBranching,
+      density: shardsPerStrike,
+      impacts: oneStrike,
+      seed: 21,
+    });
+
+    expect(performance.now() - startedAt).toBeLessThan(rebuildBudgetMs);
+  });
+
   it("kintsugi perf: first preview renders within budget", () => {
     expect(appSchema.canvas.renderScale.defaultValue).toBe(2);
     expect(

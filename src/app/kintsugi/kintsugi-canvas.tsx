@@ -104,6 +104,7 @@ export function KintsugiCanvas(): React.JSX.Element {
     settings.rotZDeg,
     settings.seamRelief,
     settings.seamWidth,
+    settings.vesselPreset,
     settings.resetToken,
   ]);
 

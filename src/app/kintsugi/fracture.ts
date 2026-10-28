@@ -644,7 +644,8 @@ export function buildFracture(
   settings: FractureSettings,
 ): FractureResult {
   const T = fractureThetaSegments;
-  const S = fractureSSegments;
+  const S = surfaces.gridSegments ?? fractureSSegments;
+  const meridian = surfaces.gridMeridian ?? warpMeridian;
   const dTheta = (Math.PI * 2) / T;
   const seamHalfGap = settings.gapHalf ?? defaultSeamHalfGap;
 
@@ -687,7 +688,7 @@ export function buildFracture(
     for (let i = 0; i < T; i += 1) {
       const id = j * T + i;
       const warped = warpPoint(
-        surfaces.midpointAt(i * dTheta, warpMeridian(j / S)),
+        surfaces.midpointAt(i * dTheta, meridian(j / S)),
         noiseSeed,
       );
 
@@ -705,9 +706,9 @@ export function buildFracture(
     let total = 0;
 
     for (let j = 0; j <= S; j += 1) {
-      const here = surfaces.midpointAt(0, warpMeridian(j / S));
-      const near = surfaces.midpointAt(0, warpMeridian(Math.min(S, j + 1) / S));
-      const away = surfaces.midpointAt(0, warpMeridian(Math.max(0, j - 1) / S));
+      const here = surfaces.midpointAt(0, meridian(j / S));
+      const near = surfaces.midpointAt(0, meridian(Math.min(S, j + 1) / S));
+      const away = surfaces.midpointAt(0, meridian(Math.max(0, j - 1) / S));
       const span = Math.hypot(near.x - away.x, near.y - away.y, near.z - away.z) / 2;
 
       rowArea[j] = Math.hypot(here.x, here.z) * dTheta * span;
@@ -1023,7 +1024,7 @@ export function buildFracture(
       j,
       key: `g${id}`,
       owner: owners[id],
-      s: warpMeridian(j / S),
+      s: meridian(j / S),
       theta: i * dTheta,
     };
   };

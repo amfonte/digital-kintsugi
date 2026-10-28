@@ -1,6 +1,7 @@
 import { defineToolcraft } from "@/toolcraft/runtime";
 
 import { defaultGlazePresetId, glazePickerItems } from "./kintsugi/glaze-library";
+import { defaultVesselPresetId, vesselPickerItems } from "./kintsugi/vessel-library";
 
 export const appSchema = defineToolcraft({
   canvas: {
@@ -51,6 +52,24 @@ export const appSchema = defineToolcraft({
         },
         {
           controls: {
+            vessel: {
+              defaultValue: defaultVesselPresetId,
+              description:
+                "Switches the ceramic form. Break history is discarded so the new vessel starts whole.",
+              items: vesselPickerItems,
+              label: "Form",
+              performanceReason:
+                "Rebuilds the lathe profile, fracture grid, and gold seams for the selected vessel.",
+              performanceRole: "responsiveness",
+              target: "vessel.form",
+              type: "imagePicker",
+            },
+          },
+          layout: "standalone",
+          title: "Vessel",
+        },
+        {
+          controls: {
             glaze: {
               defaultValue: defaultGlazePresetId,
               items: glazePickerItems,
@@ -73,7 +92,7 @@ export const appSchema = defineToolcraft({
               actions: [{ label: "Reset vessel", value: "reset" }],
               defaultValue: 0,
               description:
-                "Click the bowl to break it; it repairs itself in gold. Reset returns it to a whole, unbroken vessel.",
+                "Click the vessel to break it; it repairs itself in gold. Reset returns it to a whole, unbroken vessel.",
               label: "Vessel",
               performanceReason:
                 "Rebuilds the vessel as a single unbroken shard; one fracture pass, no shard or seam geometry to cut.",

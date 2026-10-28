@@ -6,6 +6,10 @@ import { buildFracture, nearestSurfaceParam } from "./fracture";
 import {
   defaultGlazePresetId,
   getGlazePreset,
+  glazeDiscTilingScale,
+  glazeIslandFlags,
+  glazeTilingForForm,
+  glazeUnwrapOffsetForForm,
   type GlazePreset,
 } from "./glaze-library";
 import { buildSeamGeometry, type SeamGeometrySource } from "./seams";
@@ -21,6 +25,26 @@ import {
   type KintsugiSurfaceTextures,
   type StudioLights,
 } from "./stage";
+import {
+  createRadialGlazeDiscLookup,
+  radialHybridUnwrapUvs,
+  type RadialGlazeDiscLookup,
+} from "./glaze-disc-uv";
+import {
+  attachGlazeIslandUvCompile,
+  glazeIslandAttribute,
+  glazeStripUvAttribute,
+  setGlazeIslandUv,
+  setGlazeStripUvTransform,
+} from "./glaze-island-shader";
+import {
+  defaultCameraOffset,
+  framedCameraScale,
+  orbitMaxDistance,
+  orbitMinDistance,
+} from "./vessel-camera";
+import { tessellateHandleGeometry } from "./handle-mesh";
+import { defaultVesselPresetId } from "./vessel-library";
 import { createVesselSurfaces } from "./vessel-profile";
 
 // Which way the vessel is currently moving. "pristine" is the load state: a
@@ -45,6 +69,7 @@ export type KintsugiSettings = {
   rotZDeg: number;
   seamRelief: number;
   seamWidth: number;
+  vesselPreset: string;
   // Bumped by the Reset action; any change returns the vessel to pristine. It is
   // a counter rather than a state because resetting an already-reset vessel has
   // to stay a no-op while resetting a broken one must always land.
@@ -69,6 +94,7 @@ export const defaultKintsugiSettings: KintsugiSettings = {
   // the dialed-in look (UI Relief = 1, Gold = 10) and the controls were removed.
   seamRelief: 1,
   seamWidth: 10,
+  vesselPreset: defaultVesselPresetId,
   resetToken: 0,
 };
 
@@ -119,9 +145,15 @@ type GlazeUvTransform = {
   offsetX: number;
   offsetY: number;
   repeat: number;
+  stripOffsetX?: number;
+  stripOffsetY?: number;
+  stripRepeat?: number;
 };
 
-function glazeUvTransform(preset: GlazePreset): GlazeUvTransform {
+function glazeUvTransform(
+  preset: GlazePreset,
+  formId: string = defaultVesselPresetId,
+): GlazeUvTransform {
   if (preset.unwrap === "cylindrical") {
     // Snapped so the texture still makes a WHOLE number of repeats around the
     // circumference, which is what lets the two sides of the unwrap's branch cut
@@ -131,25 +163,43 @@ function glazeUvTransform(preset: GlazePreset): GlazeUvTransform {
     // anchored there under scaling and offsetY is left free: it rolls the whole
     // texture up or down the wall in tiles, which is how a particular band gets
     // parked at a particular height.
-    const requested = (preset.tiling ?? glazeReferenceTiling) / glazeReferenceTiling;
+    const requested = glazeTilingForForm(preset, formId) / glazeReferenceTiling;
     // With the ring cut on, the lower island wraps glazeRingCutRatio times less
     // often than this, so the count has to stay divisible by the ratio as well
     // or that island is the one that fails to close up going around.
     const step = glazeRingCutRadius > 0 ? glazeRingCutRatio : 1;
     const tiles = Math.max(step, step * Math.round((requested * glazeTilesAround) / step));
+    const cylindrical = {
+      channel: 1 as const,
+      offsetX: 0,
+      offsetY: glazeUnwrapOffsetForForm(preset, formId),
+      repeat: tiles / glazeTilesAround,
+    };
+
+    if (!glazeIslandFlags(formId, preset).cylindricalStrip) {
+      return cylindrical;
+    }
+
+    // Tall radial forms keep the pour on uv1 and put a polar disc on the floors.
+    // Base tiling sizes that disc; form tiling still owns the wall wrap count.
+    const discRepeat = (preset.tiling ?? glazeDiscTilingScale) / glazeDiscTilingScale;
 
     return {
-      channel: 1,
-      offsetX: 0,
-      offsetY: preset.unwrapOffset ?? 0,
-      repeat: tiles / glazeTilesAround,
+      channel: 0,
+      offsetX: 0.5 * (1 - discRepeat),
+      offsetY: 0.5 * (1 - discRepeat),
+      repeat: discRepeat,
+      stripOffsetX: cylindrical.offsetX,
+      stripOffsetY: cylindrical.offsetY,
+      stripRepeat: cylindrical.repeat,
     };
   }
 
   // repeat scales UV space about the origin, which would drag the disc unwrap's
   // center (0.5, 0.5) off the texture center; put it back so a scale change
-  // resizes the pattern rather than sliding it.
-  const repeat = (preset.tiling ?? glazeDiscScale) / glazeDiscScale;
+  // resizes the pattern rather than sliding it. Tall radial walls use a lower
+  // form tiling so the unique tile is not wallpapered 4–6 times around.
+  const repeat = glazeTilingForForm(preset, formId) / glazeDiscScale;
 
   return {
     channel: 0,
@@ -159,10 +209,8 @@ function glazeUvTransform(preset: GlazePreset): GlazeUvTransform {
   };
 }
 
-const vesselCenterY = 0.37;
+const vesselCenterYFallback = 0.37;
 
-// Camera offset from the orbit target at the default desktop framing.
-const defaultCameraOffset = new THREE.Vector3(2.15, 1.33, 2.3);
 // Bounding-sphere fallback when fracture meshes are not built yet.
 const vesselFitFallbackRadius = 1.05;
 // Hairline floor of the open channel between shards. The gold always covers at
@@ -263,7 +311,13 @@ export class KintsugiSceneManager {
   private disposeGoldEnvironment: () => void;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
-  private readonly surfaces = createVesselSurfaces();
+  private surfaces = createVesselSurfaces();
+  private vesselCenterY = vesselCenterYFallback;
+  private unwrapMaxRadius = 1;
+  private unwrapMode: "bowl-arc" | "radial" = "bowl-arc";
+  private radialGlazeDiscLookup: RadialGlazeDiscLookup | null = null;
+  private appliedVesselPreset: string | null = null;
+  private handleMesh: THREE.Mesh | null = null;
   private readonly textures: KintsugiSurfaceTextures;
   private readonly vesselPivot: THREE.Group;
   private readonly glazeTextureLoader = new THREE.TextureLoader();
@@ -335,6 +389,7 @@ export class KintsugiSceneManager {
   private readonly goldWanderScale = { value: 2.5 };
   // Downhill veins run first.
   private readonly goldGravityBias = { value: 0 };
+  private readonly goldPivotY = { value: vesselCenterYFallback };
   // Hard bound on the combined lead, so applySeamReveal knows exactly how far
   // to extend the sweep to still guarantee empty at 0 and full at 1.
   private readonly goldLeadMax = { value: 0 };
@@ -411,13 +466,13 @@ export class KintsugiSceneManager {
     this.camera = new THREE.PerspectiveCamera(38, 16 / 9, 0.1, 60);
 
     this.controls = new OrbitControls(this.camera, canvas);
-    this.controls.target.set(0, vesselCenterY, 0);
-    this.camera.position.set(0, vesselCenterY, 0).add(defaultCameraOffset);
+    this.controls.target.set(0, this.vesselCenterY, 0);
+    this.camera.position.set(0, this.vesselCenterY, 0).add(defaultCameraOffset);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.enablePan = false;
-    this.controls.minDistance = 1.4;
-    this.controls.maxDistance = 9;
+    this.controls.minDistance = orbitMinDistance;
+    this.controls.maxDistance = orbitMaxDistance;
     this.controls.maxPolarAngle = Math.PI * 0.62;
     this.controls.addEventListener("change", () => {
       this.needsRender = true;
@@ -450,6 +505,7 @@ export class KintsugiSceneManager {
       side: THREE.DoubleSide,
       specularIntensity: initialGlaze.specularIntensity,
     });
+    attachGlazeIslandUvCompile(this.glazeMaterial);
     // Raw bisque body exposed on the fracture walls: coarse clay grain.
     this.bisqueMaterial = new THREE.MeshStandardMaterial({
       color: new THREE.Color("#e6dcc8"),
@@ -465,6 +521,10 @@ export class KintsugiSceneManager {
     // shape, and its (theta, s) grid UVs would smear a hammered normal map along
     // branches, so the map is applied only faintly and the roughness is uniform
     // — the gold reads as a poured, glossy metal rather than a textured rope.
+    // Do not polygon-offset this shared material. Bowl gold already has
+    // geometric relief plus SDF coverage discard; pushing fragments forward
+    // bites those edges at grazing angles. Lathe-vessel z-fighting is a later
+    // per-form seam refinement, not a flag on every vessel.
     this.goldMaterial = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(kintsugiGoldColor),
       envMap: goldEnv.texture,
@@ -509,7 +569,7 @@ export class KintsugiSceneManager {
       shader.uniforms.uWanderScale = this.goldWanderScale;
       shader.uniforms.uGravityBias = this.goldGravityBias;
       shader.uniforms.uLeadMax = this.goldLeadMax;
-      shader.uniforms.uPivotY = { value: vesselCenterY };
+      shader.uniforms.uPivotY = this.goldPivotY;
       // Colour-match the outer face to the inner one. A pure-metal seam takes its
       // colour entirely from what it reflects, and the concave inside vs. the
       // convex outside reflect the environment very differently, so the two faces
@@ -634,7 +694,7 @@ export class KintsugiSceneManager {
     };
 
     this.vesselPivot = new THREE.Group();
-    this.vesselPivot.position.set(0, vesselCenterY, 0);
+    this.vesselPivot.position.set(0, this.vesselCenterY, 0);
     this.scene.add(this.vesselPivot);
 
     // Keep runtime canvas panning and wheel zoom from hijacking the 3D orbit
@@ -655,6 +715,10 @@ export class KintsugiSceneManager {
     const previous = this.settings;
 
     this.settings = { ...next };
+
+    if (next.vesselPreset !== previous.vesselPreset) {
+      this.setVesselPreset(next.vesselPreset);
+    }
 
     // Seam width now also drives the gap between shards (the gold fills a
     // proportional channel), so the fracture skins must rebuild with it.
@@ -688,6 +752,54 @@ export class KintsugiSceneManager {
     }
 
     this.needsRender = true;
+  }
+
+  private framedCameraOffset(): THREE.Vector3 {
+    const { height, maxRadius } = this.surfaces.metrics;
+    const scale = framedCameraScale(
+      this.appliedVesselPreset ?? "",
+      height,
+      maxRadius,
+    );
+
+    return defaultCameraOffset.clone().multiplyScalar(scale);
+  }
+
+  private setVesselPreset(presetId: string): void {
+    if (presetId === this.appliedVesselPreset) {
+      return;
+    }
+
+    this.surfaces = createVesselSurfaces(presetId);
+    this.appliedVesselPreset = presetId;
+    this.vesselCenterY = this.surfaces.metrics.centerY;
+    this.unwrapMaxRadius = Math.max(0.2, this.surfaces.metrics.maxRadius);
+    this.unwrapMode = this.surfaces.metrics.unwrap;
+    this.radialGlazeDiscLookup =
+      this.unwrapMode === "radial"
+        ? createRadialGlazeDiscLookup(this.surfaces, glazeDiscScale)
+        : null;
+    const island = glazeIslandFlags(
+      presetId,
+      getGlazePreset(this.settings.glazePreset),
+    );
+
+    setGlazeIslandUv(this.glazeMaterial, island.enabled, island.cylindricalStrip);
+    this.vesselPivot.position.set(0, this.vesselCenterY, 0);
+    this.controls.target.set(0, this.vesselCenterY, 0);
+    this.goldPivotY.value = this.vesselCenterY;
+
+    this.resetVessel();
+    this.applyGlazeUvTransform(getGlazePreset(this.settings.glazePreset));
+    this.applyCameraViewportFit();
+  }
+
+  // Bowl/plate keep Mercator-of-radius (rho is monotonic there). The vase belly
+  // is a radius maximum, so that law stalls v and mirrors the pour onto the
+  // lower wall. Height is the fallback; the bake prefers ∫ ds/r along the
+  // meridian so texels stay square on the neck and foot.
+  private cylindricalMeridianHeight(): number {
+    return this.appliedVesselPreset === "vase" ? this.surfaces.metrics.height : 0;
   }
 
   // Analytic lights and exposure are plain scalars, so they update in place with
@@ -749,9 +861,13 @@ export class KintsugiSceneManager {
     material.clearcoatRoughness = preset.clearcoatRoughness;
     material.envMapIntensity = preset.envMapIntensity;
     material.normalScale.setScalar(preset.normalScale);
+    const island = glazeIslandFlags(this.appliedVesselPreset ?? defaultVesselPresetId, preset);
+
+    setGlazeIslandUv(material, island.enabled, island.cylindricalStrip);
 
     if (preset.textures) {
       this.loadGlazeTextures(preset);
+      this.applyGlazeUvTransform(preset);
     } else {
       this.useProceduralGlazeMaps();
     }
@@ -785,7 +901,10 @@ export class KintsugiSceneManager {
     this.disposeActiveGlazeTextures();
     this.activeGlazeTexturePreset = preset.id;
 
-    const transform = glazeUvTransform(preset);
+    const transform = glazeUvTransform(
+      preset,
+      this.appliedVesselPreset ?? defaultVesselPresetId,
+    );
     const loaded: THREE.Texture[] = [];
     const load = (url: string, colorSpace: THREE.ColorSpace): THREE.Texture => {
       const texture = this.glazeTextureLoader.load(url, () => {
@@ -829,6 +948,35 @@ export class KintsugiSceneManager {
       : this.useSharedGlazeMap(this.textures.glazeRoughness, transform);
     this.glazeMaterial.needsUpdate = true;
     this.activeGlazeTextures = loaded;
+  }
+
+  private applyGlazeUvTransform(preset: GlazePreset): void {
+    if (this.activeGlazeTexturePreset !== preset.id) {
+      return;
+    }
+
+    const transform = glazeUvTransform(
+      preset,
+      this.appliedVesselPreset ?? defaultVesselPresetId,
+    );
+
+    for (const texture of this.activeGlazeTextures) {
+      texture.channel = transform.channel;
+      texture.repeat.setScalar(transform.repeat);
+      texture.offset.set(transform.offsetX, transform.offsetY);
+    }
+
+    setGlazeStripUvTransform(
+      this.glazeMaterial,
+      {
+        x: transform.stripRepeat ?? transform.repeat,
+        y: transform.stripRepeat ?? transform.repeat,
+      },
+      {
+        x: transform.stripOffsetX ?? transform.offsetX,
+        y: transform.stripOffsetY ?? transform.offsetY,
+      },
+    );
   }
 
   // Point one of the shared procedural maps at this preset's unwrap. Never
@@ -1161,7 +1309,7 @@ export class KintsugiSceneManager {
     const target = this.controls.target;
 
     if (!this.mobileViewportActive) {
-      this.camera.position.set(0, vesselCenterY, 0).add(defaultCameraOffset);
+      this.camera.position.set(0, this.vesselCenterY, 0).add(this.framedCameraOffset());
       this.controls.update();
       this.needsRender = true;
       return;
@@ -1201,6 +1349,7 @@ export class KintsugiSceneManager {
     }
 
     this.shardEntries = [];
+    this.disposeHandleMesh();
 
     if (this.seamMesh) {
       this.vesselPivot.remove(this.seamMesh);
@@ -1211,6 +1360,31 @@ export class KintsugiSceneManager {
       this.seamGeometry.dispose();
       this.seamGeometry = null;
     }
+  }
+
+  private disposeHandleMesh(): void {
+    if (!this.handleMesh) {
+      return;
+    }
+
+    this.handleMesh.geometry.dispose();
+    this.vesselPivot.remove(this.handleMesh);
+    this.handleMesh = null;
+  }
+
+  private attachHandleMesh(): void {
+    const handle = this.surfaces.handle;
+
+    if (!handle) {
+      return;
+    }
+
+    const geometry = tessellateHandleGeometry(handle);
+    const mesh = new THREE.Mesh(geometry, this.glazeMaterial);
+
+    mesh.position.y = -this.vesselCenterY;
+    this.vesselPivot.add(mesh);
+    this.handleMesh = mesh;
   }
 
   private rebuildFracture(options?: { deferSeams?: boolean }): void {
@@ -1232,6 +1406,11 @@ export class KintsugiSceneManager {
       width: this.settings.seamWidth * seamScale * 0.9,
     });
 
+    const conformalFromRim =
+      this.appliedVesselPreset === "vase"
+        ? this.radialGlazeDiscLookup?.conformalFromRim
+        : undefined;
+
     for (const source of this.fracture.shards) {
       const geometry = new THREE.BufferGeometry();
       const glazeVertexCount = source.glazePositions.length / 3;
@@ -1242,32 +1421,90 @@ export class KintsugiSceneManager {
       const normals = new Float32Array(positions.length);
       const discUvs = new Float32Array((positions.length / 3) * 2);
       const cylindricalUvs = new Float32Array(discUvs.length);
+      const stripUvs = new Float32Array(discUvs.length);
+      const glazeIsland = new Float32Array(positions.length / 3);
 
       positions.set(source.glazePositions, 0);
       positions.set(source.bisquePositions, source.glazePositions.length);
       normals.set(source.glazeNormals, 0);
       normals.set(source.bisqueNormals, source.glazeNormals.length);
-      discUvs.set(discUnwrapUvs(source.glazePositions), 0);
-      discUvs.set(discUnwrapUvs(source.bisquePositions), glazeVertexCount * 2);
+      if (this.radialGlazeDiscLookup) {
+        const glazeUnwrap = radialHybridUnwrapUvs(
+          source.glazePositions,
+          this.radialGlazeDiscLookup,
+        );
+        const bisqueUnwrap = radialHybridUnwrapUvs(
+          source.bisquePositions,
+          this.radialGlazeDiscLookup,
+        );
+
+        discUvs.set(glazeUnwrap.disc, 0);
+        discUvs.set(bisqueUnwrap.disc, glazeVertexCount * 2);
+        stripUvs.set(glazeUnwrap.strip, 0);
+        stripUvs.set(bisqueUnwrap.strip, glazeVertexCount * 2);
+        glazeIsland.set(glazeUnwrap.island, 0);
+        glazeIsland.set(bisqueUnwrap.island, glazeVertexCount);
+      } else {
+        discUvs.set(
+          discUnwrapUvs(source.glazePositions, this.unwrapMode, this.unwrapMaxRadius),
+          0,
+        );
+        discUvs.set(
+          discUnwrapUvs(source.bisquePositions, this.unwrapMode, this.unwrapMaxRadius),
+          glazeVertexCount * 2,
+        );
+      }
       // Unwrapped per skin rather than over the joined buffer: the cylindrical
       // unwrap walks the soup three vertices at a time, so it has to start each
       // skin on a triangle boundary.
-      cylindricalUvs.set(cylindricalUnwrapUvs(source.glazePositions), 0);
-      cylindricalUvs.set(cylindricalUnwrapUvs(source.bisquePositions), glazeVertexCount * 2);
+      cylindricalUvs.set(
+        cylindricalUnwrapUvs(
+          source.glazePositions,
+          this.unwrapMode,
+          this.unwrapMaxRadius,
+          this.cylindricalMeridianHeight(),
+          conformalFromRim,
+        ),
+        0,
+      );
+      cylindricalUvs.set(
+        cylindricalUnwrapUvs(
+          source.bisquePositions,
+          this.unwrapMode,
+          this.unwrapMaxRadius,
+          this.cylindricalMeridianHeight(),
+          conformalFromRim,
+        ),
+        glazeVertexCount * 2,
+      );
 
       geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
       geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
       geometry.setAttribute("uv", new THREE.BufferAttribute(discUvs, 2));
       geometry.setAttribute("uv1", new THREE.BufferAttribute(cylindricalUvs, 2));
+      if (this.radialGlazeDiscLookup) {
+        geometry.setAttribute(
+          glazeStripUvAttribute,
+          new THREE.BufferAttribute(stripUvs, 2),
+        );
+        geometry.setAttribute(
+          glazeIslandAttribute,
+          new THREE.BufferAttribute(glazeIsland, 1),
+        );
+      }
       geometry.addGroup(0, glazeVertexCount, 0);
       geometry.addGroup(glazeVertexCount, bisqueVertexCount, 1);
+      geometry.computeBoundingBox();
+      geometry.computeBoundingSphere();
 
       const mesh = new THREE.Mesh(geometry, [this.glazeMaterial, this.bisqueMaterial]);
 
-      mesh.position.y = -vesselCenterY;
+      mesh.position.y = -this.vesselCenterY;
       this.vesselPivot.add(mesh);
       this.shardEntries.push({ mesh, source });
     }
+
+    this.attachHandleMesh();
 
     if (options?.deferSeams) {
       // The stale seam mesh no longer matches these shards, but it is hidden
@@ -1336,8 +1573,20 @@ export class KintsugiSceneManager {
     // one dissolving. Gravity is per world-unit of height; the bowl is roughly
     // 2 * vesselCenterY tall, so this lands in the same range as the wander.
     this.goldWanderAmount.value = this.seamRevealMax * 0.1;
-    this.goldGravityBias.value = (this.seamRevealMax * 0.09) / vesselCenterY;
-    this.goldLeadMax.value = this.seamRevealMax * 0.09;
+    // Gravity is per world-unit of height so a rim and a foot stay a fixed
+    // fraction of the network apart. On a flat well almost all of that budget
+    // lands on the short bullnose, so the pour races the floor then stalls at
+    // the brim. Scale it off so disc vessels follow network distance like the
+    // bowl follows the wall.
+    const wellAspect =
+      this.surfaces.metrics.height / Math.max(this.surfaces.metrics.maxRadius, 1e-6);
+    const gravityScale =
+      this.surfaces.metrics.poleSampling === "disc"
+        ? Math.min(1, wellAspect / 0.42)
+        : 1;
+    this.goldGravityBias.value =
+      ((this.seamRevealMax * 0.09) / Math.max(this.vesselCenterY, 1e-6)) * gravityScale;
+    this.goldLeadMax.value = this.seamRevealMax * 0.09 * Math.max(gravityScale, 0.35);
     this.seamGeometry = new THREE.BufferGeometry();
     this.seamGeometry.setAttribute(
       "position",
@@ -1353,7 +1602,7 @@ export class KintsugiSceneManager {
     this.computeFrontSchedule(source);
 
     this.seamMesh = new THREE.Mesh(this.seamGeometry, this.goldMaterial);
-    this.seamMesh.position.y = -vesselCenterY;
+    this.seamMesh.position.y = -this.vesselCenterY;
     this.vesselPivot.add(this.seamMesh);
     this.applySeamReveal();
   }
@@ -1415,7 +1664,7 @@ export class KintsugiSceneManager {
 
       entry.mesh.position.set(
         scatter.offsetX * amplitude,
-        -vesselCenterY + scatter.offsetY * amplitude,
+        -this.vesselCenterY + scatter.offsetY * amplitude,
         scatter.offsetZ * amplitude,
       );
       entry.mesh.quaternion.setFromAxisAngle(
@@ -1476,7 +1725,7 @@ export class KintsugiSceneManager {
 
       // The shader samples the noise on the centerline, not the displaced vertex.
       const spineY = positions[i * 3 + 1] - offsets[i * 3 + 1];
-      const gravity = -(spineY - vesselCenterY) * bias;
+      const gravity = -(spineY - this.vesselCenterY) * bias;
       const lo = Math.max(-leadMax, Math.min(leadMax, gravity - wanderHalf));
       const hi = Math.max(-leadMax, Math.min(leadMax, gravity + wanderHalf));
 
@@ -1537,7 +1786,7 @@ export class KintsugiSceneManager {
       }
 
       const spineY = positions[i * 3 + 1] - offsets[i * 3 + 1];
-      const gravity = -(spineY - vesselCenterY) * bias;
+      const gravity = -(spineY - this.vesselCenterY) * bias;
       const centre = reveals[i] + Math.max(-leadMax, Math.min(leadMax, gravity));
       const lo = Math.max(0, ((centre - wanderHalf - this.seamFrontStart) / span) * binCount);
       const hi = Math.min(
@@ -1826,7 +2075,14 @@ function glazeMeridianParam(rho: number): number {
 // that is a mild squash on a curving surface rather than a smear. No pinch, no
 // seam. A directional pattern reads radial about the center, like a lathe-turned
 // piece, which is why the one preset built around a level band can't use this.
-const glazeDiscScale = 3.0; // texture tiles from center to rim
+//
+// Radial lathes (plate, vase, mug) keep a polar disc on the well. On the plate
+// that disc's radius is meridian arc, so the same chart covers the bullnose.
+// Underside polar radius matches that value at the outer-lip join, then scales
+// with xz radius so the foot closes at the axis. Vase/mug steep walls bake a
+// cylindrical strip; island ramps at the floor ring.
+// This function stays the bowl-arc path and must not be used to "fix" the plate.
+const glazeDiscScale = glazeDiscTilingScale; // texture tiles from center to rim
 // Spins the whole disc pattern about the bowl's axis, in radians. It cannot fix
 // anything: under this unwrap the
 // texture's orientation relative to the surface EQUALS the azimuth, so a band
@@ -1837,14 +2093,23 @@ const glazeDiscScale = 3.0; // texture tiles from center to rim
 // interact with the re-centering offset in glazeUvTransform.
 const glazeDiscRotation = 0;
 
-function discUnwrapUvs(positions: ArrayLike<number>): Float32Array {
+function discUnwrapUvs(
+  positions: ArrayLike<number>,
+  mode: "bowl-arc" | "radial" = "bowl-arc",
+  maxRadius = 1,
+): Float32Array {
   const uvs = new Float32Array((positions.length / 3) * 2);
 
   for (let index = 0, uv = 0; index < positions.length; index += 3, uv += 2) {
     const x = positions[index];
     const z = positions[index + 2];
     const theta = Math.atan2(z, x) + glazeDiscRotation;
-    const r = glazeMeridianParam(Math.hypot(x, z)) * glazeDiscScale;
+    const rho = Math.hypot(x, z);
+    const meridian =
+      mode === "radial"
+        ? Math.min(1, rho / Math.max(maxRadius, 1e-6))
+        : glazeMeridianParam(rho);
+    const r = meridian * glazeDiscScale;
 
     uvs[uv] = 0.5 + r * Math.cos(theta);
     uvs[uv + 1] = 0.5 + r * Math.sin(theta);
@@ -1965,8 +2230,17 @@ const glazeRingCutTiles =
 // no triangle ever straddles the branch cut with u running backwards through the
 // whole texture — which is what turned the back seam into a bright band when the
 // normal map's tangent frame (derived from UV screen derivatives) blew up there.
-function cylindricalUnwrapUvs(positions: ArrayLike<number>): Float32Array {
+export function cylindricalUnwrapUvs(
+  positions: ArrayLike<number>,
+  mode: "bowl-arc" | "radial" = "bowl-arc",
+  maxRadius = 1,
+  meridianHeight = 0,
+  conformalFromRim?: (x: number, y: number, z: number) => number,
+): Float32Array {
   const uvs = new Float32Array((positions.length / 3) * 2);
+  const rhoScale = mode === "radial" ? 0.952 / Math.max(maxRadius, 1e-6) : 1;
+  const heightV = meridianHeight > 0;
+  const vPerWorld = glazeUPerRadian / Math.max(maxRadius, 1e-6);
 
   for (let triangle = 0; triangle < positions.length; triangle += 9) {
     const reference = Math.atan2(positions[triangle + 2], positions[triangle]);
@@ -1980,18 +2254,29 @@ function cylindricalUnwrapUvs(positions: ArrayLike<number>): Float32Array {
     const centroidZ =
       (positions[triangle + 2] + positions[triangle + 5] + positions[triangle + 8]) / 3;
     const inner =
-      glazeRingCutRadius > 0 && Math.hypot(centroidX, centroidZ) < glazeRingCutRadius;
+      !heightV &&
+      glazeRingCutRadius > 0 &&
+      Math.hypot(centroidX, centroidZ) * rhoScale < glazeRingCutRadius;
     // One factor drives both axes, which is what keeps the inner island
     // conformal in its own right rather than merely coarser across.
     const scale = inner ? 1 / glazeRingCutRatio : 1;
 
     for (let index = triangle; index < triangle + 9; index += 3) {
       const x = positions[index];
+      const y = positions[index + 1];
       const z = positions[index + 2];
       const delta = Math.atan2(z, x) - reference;
       const theta = reference + delta - 2 * Math.PI * Math.round(delta / (2 * Math.PI));
       const uv = (index / 3) * 2;
-      const tiles = glazeMeridianTiles(Math.hypot(x, z));
+      // Height on a vase: v advances down the wall even where xz-radius is
+      // locally constant (the belly). Rho Mercator there is a stall, then a
+      // mirror, which is the smeared mid-band and the second pour. ∫ ds/r keeps
+      // that monotonic climb while matching u's 1/r scale on the tapers.
+      const tiles = conformalFromRim
+        ? conformalFromRim(x, y, z) * glazeUPerRadian
+        : heightV
+        ? (y - meridianHeight) * vPerWorld
+        : glazeMeridianTiles(Math.hypot(x, z) * rhoScale);
 
       uvs[uv] = theta * glazeUPerRadian * scale;
       uvs[uv + 1] = inner

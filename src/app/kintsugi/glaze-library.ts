@@ -68,11 +68,25 @@ export type GlazePreset = {
   // different default tilings; tiling scales both UV axes together either way,
   // so it never introduces stretch of its own.
   tiling?: number;
+  // Disc wall strips bake 12 turns so every preset's texture.repeat still
+  // closes. On a tall vase that is 4–6 unique tiles around, which is the
+  // wallpapered sparse patch. These overrides must keep
+  // `12 * tiling / glazeDiscTilingScale` a whole number.
+  formTiling?: Partial<Record<"bowl" | "plate" | "vase" | "mug", number>>;
+  // Cylindrical only. Parks a horizontal feature (the pour band) per form after
+  // that form's own tiling snap, because offset is in tiles and a 4-wrap bowl
+  // offset is the wrong height on a 2-wrap vase.
+  formUnwrapOffset?: Partial<Record<"bowl" | "plate" | "vase" | "mug", number>>;
   // Which baked unwrap this preset's maps read (scene.ts bakes both).
   //
-  //   "disc" (default) — uniform feature size everywhere on the bowl. Correct
-  //     for anything whose pattern is made of discrete elements that have a
-  //     real-world size: chips, speckle, veining.
+  //   "disc" (default) — uniform feature size on a polar disc. On the bowl that
+  //     is the whole surface. On the plate the polar radius is meridian arc from
+  //     the pole, so chips run the well and over the lip on one chart. The
+  //     underside matches that radius at the outer-lip join, then scales by xz
+  //     radius so the foot still meets at the axis (same chips, mirrored across
+  //     the seam). Vase / mug floors stay a rho disc; tall walls keep a
+  //     cylindrical belt. The fragment shader picks the chart. Hard floor/wall
+  //     joins stay a 1px antialiased step.
   //   "cylindrical" — level rings, at the cost of the pattern scaling down as
   //     it approaches the pole. Worth that ONLY for a material whose identity
   //     is a horizontal band, because a band that isn't level isn't a band.
@@ -113,9 +127,20 @@ export const glazePresets: readonly GlazePreset[] = [
     // what read as pinching. At 4 repeats the wall is 1.16 tiles, so the pattern
     // plays through once from rim to base and there is nothing left to crowd.
     tiling: 0.8333,
-    // Puts the pour band at 40% of the wall height. Without it the band sits at
-    // 25%, which is where "too low" came from.
+    // Vase uv1 integrates ds/r along the meridian (radius is not monotonic on
+    // a belly, so Mercator stalls there and the pour lands twice). 0.2083 snaps
+    // to 1 wrap: two wraps still crossed V=0 on the lower wall (a second dark
+    // ring) because offset parked the pour at the belly. One tile covers the
+    // wall without that wrap. Floors use a polar disc so the foot and well
+    // do not collapse to a starburst.
+    formTiling: { vase: 0.2083 },
+    // Puts the pour band at 40% of the bowl wall height. Without it the band
+    // sits at 25%, which is where "too low" came from.
     unwrapOffset: -0.426,
+    // With 1 wrap and conformal v, the texture's pour row (~0.30) lands at the
+    // belly. The shoulder 1/r integral is longer than height-v, so this sits
+    // higher than the 0.46 that parked height-v.
+    formUnwrapOffset: { vase: 0.601 },
     // The one preset on the cylindrical unwrap: this material's dark pour band
     // is its defining feature, and only a cylindrical map keeps a band level.
     unwrap: "cylindrical",
@@ -145,6 +170,7 @@ export const glazePresets: readonly GlazePreset[] = [
     // The speckle is fine grain to begin with; tiled small it lands near texel
     // size and filters away into flat noise, so it goes near 1:1.
     tiling: 1.25,
+    formTiling: { mug: 0.5, vase: 0.75 },
     swatch: texture(
       "speckled-ceramic",
       "Poliigon_CeramicPotteryGlazed_10861_BaseColor.jpg",
@@ -177,6 +203,7 @@ export const glazePresets: readonly GlazePreset[] = [
     // Veining is the whole material: one tile across the radius so a vein runs
     // the length of a shard instead of reading as speckle.
     tiling: 1,
+    formTiling: { mug: 0.5, vase: 0.5 },
     swatch: texture("marble", "marble_113_basecolor-2K.png"),
     textures: {
       basecolor: texture("marble", "marble_113_basecolor-2K.png"),
@@ -197,6 +224,7 @@ export const glazePresets: readonly GlazePreset[] = [
     // Chips have a real-world size, so terrazzo stays denser than marble — but
     // the chips still have to read as chips rather than as grit.
     tiling: 1.5,
+    formTiling: { mug: 0.5, vase: 0.75 },
     swatch: texture("terrazzo", "Terrazo_01_2k_BaseColor.png"),
     textures: {
       basecolor: texture("terrazzo", "Terrazo_01_2k_BaseColor.png"),
@@ -206,7 +234,51 @@ export const glazePresets: readonly GlazePreset[] = [
   },
 ];
 
+// Baked polar/strip UVs cover this many texture tiles from axis to max
+// radius. Preset `tiling` is the visible count; texture.repeat = tiling / this.
+export const glazeDiscTilingScale = 3;
+
 export const defaultGlazePresetId = "speckled-ceramic";
+
+function glazeFormId(
+  formId: string,
+): "bowl" | "plate" | "vase" | "mug" | undefined {
+  return formId === "bowl" || formId === "plate" || formId === "vase" || formId === "mug"
+    ? formId
+    : undefined;
+}
+
+export function glazeTilingForForm(preset: GlazePreset, formId: string): number {
+  const id = glazeFormId(formId);
+  const override = id ? preset.formTiling?.[id] : undefined;
+
+  return override ?? preset.tiling ?? glazeDiscTilingScale;
+}
+
+export function glazeUnwrapOffsetForForm(preset: GlazePreset, formId: string): number {
+  const id = glazeFormId(formId);
+  const override = id ? preset.formUnwrapOffset?.[id] : undefined;
+
+  return override ?? preset.unwrapOffset ?? 0;
+}
+
+export function discGlazeStripTurns(tiling: number, stripTiles: number): number {
+  return (stripTiles * tiling) / glazeDiscTilingScale;
+}
+
+export function glazeIslandFlags(
+  formId: string,
+  preset: GlazePreset,
+): { cylindricalStrip: boolean; enabled: boolean } {
+  const radial = formId === "plate" || formId === "vase" || formId === "mug";
+  const cylindricalStrip =
+    preset.unwrap === "cylindrical" && (formId === "vase" || formId === "mug");
+
+  return {
+    cylindricalStrip,
+    enabled: radial && (preset.unwrap !== "cylindrical" || cylindricalStrip),
+  };
+}
 
 export const glazePickerItems: readonly ToolcraftImagePickerItemSchema[] =
   glazePresets.map((preset) => ({
