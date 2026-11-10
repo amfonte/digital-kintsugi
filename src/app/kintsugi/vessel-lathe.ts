@@ -1,6 +1,7 @@
 import {
   discVesselSSegments,
   discVesselThetaSegments,
+  mugVesselSSegments,
   vaseVesselSSegments,
 } from "./vessel-grid";
 import {
@@ -13,9 +14,13 @@ import {
   type LatheKnot as Knot,
 } from "./vessel-lathe-knots";
 import type { VesselPresetId } from "./vessel-library";
-import { createMeridianFromGrid, createTurnMeridian } from "./vessel-meridian";
+import {
+  createMeridianFromGrid,
+  createMugMeridian,
+  createTurnMeridian,
+} from "./vessel-meridian";
 import type {
-  HandleSurfaces, Point3, SurfaceSample, VesselMetrics, VesselSurfaces,
+  Point3, SurfaceSample, VesselMetrics, VesselSurfaces,
 } from "./vessel-profile";
 
 function clamp01(value: number): number {
@@ -320,7 +325,6 @@ function createLatheSurfaces(
   metrics: VesselMetrics,
   wobbleScale: number,
   rampStart: number,
-  handle?: HandleSurfaces,
 ): VesselSurfaces {
   const outerAt = (theta: number, s: number): SurfaceSample =>
     profileSample(outerKnots, theta, s, 1, rampStart, wobbleScale);
@@ -355,7 +359,6 @@ function createLatheSurfaces(
   const { rimAt, rimPoint } = createRim(outerKnots, innerKnots, rampStart, wobbleScale);
 
   return {
-    handle,
     innerAt,
     innerFast: (theta, s) => fastSample(innerKnots, theta, s, -1),
     innerPoint,
@@ -366,113 +369,6 @@ function createLatheSurfaces(
     outerPoint,
     rimAt,
     rimPoint,
-  };
-}
-
-function bezierPoint(p0: Point3, p1: Point3, p2: Point3, p3: Point3, t: number): Point3 {
-  const u = 1 - t;
-  const uu = u * u;
-  const tt = t * t;
-
-  return {
-    x: uu * u * p0.x + 3 * uu * t * p1.x + 3 * u * tt * p2.x + tt * t * p3.x,
-    y: uu * u * p0.y + 3 * uu * t * p1.y + 3 * u * tt * p2.y + tt * t * p3.y,
-    z: uu * u * p0.z + 3 * uu * t * p1.z + 3 * u * tt * p2.z + tt * t * p3.z,
-  };
-}
-
-function bezierTangent(p0: Point3, p1: Point3, p2: Point3, p3: Point3, t: number): Point3 {
-  const u = 1 - t;
-
-  return {
-    x: 3 * u * u * (p1.x - p0.x) + 6 * u * t * (p2.x - p1.x) + 3 * t * t * (p3.x - p2.x),
-    y: 3 * u * u * (p1.y - p0.y) + 6 * u * t * (p2.y - p1.y) + 3 * t * t * (p3.y - p2.y),
-    z: 3 * u * u * (p1.z - p0.z) + 6 * u * t * (p2.z - p1.z) + 3 * t * t * (p3.z - p2.z),
-  };
-}
-
-function normalize(vector: Point3, fallback: Point3): Point3 {
-  const length = Math.hypot(vector.x, vector.y, vector.z);
-
-  return length < 1e-9
-    ? fallback
-    : { x: vector.x / length, y: vector.y / length, z: vector.z / length };
-}
-
-function createMugHandle(body: Omit<VesselSurfaces, "handle">): HandleSurfaces {
-  const top = body.midpointAt(0, 0.86);
-  const bottom = body.midpointAt(0, 0.38);
-  const outerTop = body.outerPoint(0, 0.86);
-  const reach = 0.26;
-  const p0 = { x: outerTop.x, y: top.y, z: 0 };
-  const p3 = { x: body.outerPoint(0, 0.38).x, y: bottom.y, z: 0 };
-  const p1 = { x: p0.x + reach, y: p0.y - 0.04, z: 0 };
-  const p2 = { x: p3.x + reach, y: p3.y + 0.06, z: 0 };
-  const outerRadius = 0.055;
-  const innerRadius = 0.028;
-
-  const frameAt = (u: number): { binormal: Point3; center: Point3; normal: Point3 } => {
-    const clamped = clamp01(u);
-    const center = bezierPoint(p0, p1, p2, p3, clamped);
-    const tangent = normalize(bezierTangent(p0, p1, p2, p3, clamped), { x: 0, y: -1, z: 0 });
-    const sideways = normalize(
-      {
-        x: tangent.y * 0 - tangent.z * 1,
-        y: tangent.z * 0 - tangent.x * 0,
-        z: tangent.x * 1 - tangent.y * 0,
-      },
-      { x: 0, y: 0, z: 1 },
-    );
-    const normal = normalize(
-      {
-        x: sideways.y * tangent.z - sideways.z * tangent.y,
-        y: sideways.z * tangent.x - sideways.x * tangent.z,
-        z: sideways.x * tangent.y - sideways.y * tangent.x,
-      },
-      { x: 1, y: 0, z: 0 },
-    );
-
-    return { binormal: sideways, center, normal };
-  };
-
-  const tubePoint = (u: number, v: number, radius: number): Point3 => {
-    const { binormal, center, normal } = frameAt(u);
-    const cos = Math.cos(v);
-    const sin = Math.sin(v);
-
-    return {
-      x: center.x + (normal.x * cos + binormal.x * sin) * radius,
-      y: center.y + (normal.y * cos + binormal.y * sin) * radius,
-      z: center.z + (normal.z * cos + binormal.z * sin) * radius,
-    };
-  };
-
-  const tubeSample = (u: number, v: number, radius: number, sign: 1 | -1): SurfaceSample => {
-    const point = tubePoint(u, v, radius);
-    const { center } = frameAt(u);
-    const nx = (point.x - center.x) * sign;
-    const ny = (point.y - center.y) * sign;
-    const nz = (point.z - center.z) * sign;
-    const length = Math.hypot(nx, ny, nz) || 1;
-
-    return {
-      nx: nx / length,
-      ny: ny / length,
-      nz: nz / length,
-      x: point.x,
-      y: point.y,
-      z: point.z,
-    };
-  };
-
-  return {
-    innerAt: (u, v) => tubeSample(u, v, innerRadius, -1),
-    innerFast: (u, v) => tubeSample(u, v, innerRadius, -1),
-    innerPoint: (u, v) => tubePoint(u, v, innerRadius),
-    midpointAt: (u, v) => tubePoint(u, v, (outerRadius + innerRadius) * 0.5),
-    outerAt: (u, v) => tubeSample(u, v, outerRadius, 1),
-    outerFast: (u, v) => tubeSample(u, v, outerRadius, 1),
-    outerPoint: (u, v) => tubePoint(u, v, outerRadius),
   };
 }
 
@@ -542,37 +438,57 @@ export function createLatheVesselSurfaces(id: VesselPresetId): VesselSurfaces | 
   }
 
   if (id === "vase") {
-    return createLatheSurfaces(
-      vaseOuter,
-      vaseInner,
-      {
-        ...metricsFrom(vaseOuter, vaseInner, "radial"),
-        meridianFromGrid: createTurnMeridian(
-          (s) => interpolateKnots(vaseOuter, s),
-          (s) => interpolateKnots(vaseInner, s),
-          vaseVesselSSegments,
-        ),
-        sSegments: vaseVesselSSegments,
-      },
-      0,
-      0.22,
+    const meridianFromGrid = createTurnMeridian(
+      (s) => interpolateKnots(vaseOuter, s),
+      (s) => interpolateKnots(vaseInner, s),
+      vaseVesselSSegments,
     );
+
+    return {
+      ...createLatheSurfaces(
+        vaseOuter,
+        vaseInner,
+        {
+          ...metricsFrom(vaseOuter, vaseInner, "radial"),
+          meridianFromGrid,
+          sSegments: vaseVesselSSegments,
+        },
+        0,
+        0.22,
+      ),
+      gridMeridian: meridianFromGrid,
+      gridSegments: vaseVesselSSegments,
+    };
   }
 
+  const meridianFromGrid = createMugMeridian(
+    (s) => interpolateKnots(mugOuter, s),
+    (s) => interpolateKnots(mugInner, s),
+    mugVesselSSegments,
+  );
   const body = createLatheSurfaces(
     mugOuter,
     mugInner,
-    metricsFrom(mugOuter, mugInner, "radial"),
-    0.4,
-    0.28,
+    {
+      ...metricsFrom(mugOuter, mugInner, "radial"),
+      meridianFromGrid,
+      sSegments: mugVesselSSegments,
+    },
+    0,
+    1,
   );
 
   return {
     ...body,
-    handle: createMugHandle(body),
+    handle: true,
+    gridMeridian: meridianFromGrid,
+    gridSegments: mugVesselSSegments,
     metrics: {
       ...body.metrics,
+      // Pad only the camera/fit radius so the handle stays in frame. Glaze
+      // unwraps read uvRadius (= body) so wall strips keep square texels.
       maxRadius: body.metrics.maxRadius + 0.32,
+      uvRadius: body.metrics.maxRadius,
     },
   };
 }

@@ -127,13 +127,15 @@ describe("kintsugi vase profile", () => {
 
   it("kintsugi acceptance: vase meridian rings follow the foot and the lip", () => {
     const vase = createVesselSurfaces("vase");
-    const meridian = vase.metrics.meridianFromGrid;
-    const segments = vase.metrics.sSegments ?? vaseVesselSSegments;
+    const meridian = vase.gridMeridian;
+    const segments = vase.gridSegments ?? vaseVesselSSegments;
 
     expect(meridian).toEqual(expect.any(Function));
+    expect(meridian).toBe(vase.metrics.meridianFromGrid);
+    expect(segments).toBe(vaseVesselSSegments);
 
     if (!meridian) {
-      throw new Error("vase meridianFromGrid missing");
+      throw new Error("vase grid meridian missing");
     }
 
     expect(meridian(0)).toBeCloseTo(0, 6);
@@ -145,6 +147,10 @@ describe("kintsugi vase profile", () => {
     let lipRings = 0;
     let bellyRings = 0;
     let footRings = 0;
+    let shoulderRings = 0;
+    let neckRings = 0;
+    let minMeshY = Number.POSITIVE_INFINITY;
+    const profile: Array<{ r: number; y: number }> = [];
     const lipPoints: Array<{ r: number; y: number }> = [];
 
     for (let index = 0; index <= segments; index += 1) {
@@ -152,11 +158,15 @@ describe("kintsugi vase profile", () => {
 
       expect(s).toBeGreaterThanOrEqual(previous - 1e-6);
 
+      const outer = vase.outerPoint(0, s);
+      const point = { r: Math.hypot(outer.x, outer.z), y: outer.y };
+
+      profile.push(point);
+      minMeshY = Math.min(minMeshY, point.y);
+
       if (s > 0.94) {
         lipRings += 1;
-        const outer = vase.outerPoint(0, s);
-
-        lipPoints.push({ r: Math.hypot(outer.x, outer.z), y: outer.y });
+        lipPoints.push(point);
       }
 
       if (s > 0.1 && s < 0.18) {
@@ -167,12 +177,47 @@ describe("kintsugi vase profile", () => {
         bellyRings += 1;
       }
 
+      if (s > 0.7 && s < 0.84) {
+        shoulderRings += 1;
+      }
+
+      if (s > 0.84 && s < 0.93) {
+        neckRings += 1;
+      }
+
       previous = s;
     }
 
     expect(lipRings).toBeGreaterThan(8);
     expect(footRings).toBeGreaterThan(7);
     expect(bellyRings).toBeGreaterThan(5);
+    expect(shoulderRings).toBeGreaterThan(6);
+    expect(neckRings).toBeGreaterThan(8);
+    expect(minMeshY).toBeLessThan(0.002);
+
+    let maxProfileTurn = 0;
+
+    for (let index = 1; index < profile.length - 1; index += 1) {
+      const a = profile[index - 1];
+      const b = profile[index];
+      const c = profile[index + 1];
+      const abx = b.r - a.r;
+      const aby = b.y - a.y;
+      const bcx = c.r - b.r;
+      const bcy = c.y - b.y;
+      const ab = Math.hypot(abx, aby);
+      const bc = Math.hypot(bcx, bcy);
+
+      if (ab < 1e-6 || bc < 1e-6) {
+        continue;
+      }
+
+      const dot = Math.min(1, Math.max(-1, (abx * bcx + aby * bcy) / (ab * bc)));
+
+      maxProfileTurn = Math.max(maxProfileTurn, Math.acos(dot));
+    }
+
+    expect(maxProfileTurn).toBeLessThan(0.28);
 
     expect(lipPoints.length).toBeGreaterThan(8);
 

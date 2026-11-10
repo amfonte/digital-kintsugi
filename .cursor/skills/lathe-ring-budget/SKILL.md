@@ -18,8 +18,8 @@ Knots (or the analytic bowl profile) define the silhouette. The meridian warp de
 | --- | --- | --- |
 | Plate | `plateOuter` / `plateInner` in `vessel-lathe-knots.ts` | `createMeridianFromGrid` in `vessel-meridian.ts` (`discVesselSSegments`) |
 | Vase | `vaseOuter` / `vaseInner` | `createTurnMeridian` |
-| Mug | `mugOuter` / `mugInner` | Uniform lathe. Add a meridian when a corner needs density. |
-| Bowl | Analytic arcs in `vessel-profile.ts` | No `meridianFromGrid`. Pole packing lives on the bowl profile. Do not route the bowl through the plate warp. |
+| Mug | `mugOuter` / `mugInner`, the Blender "Mug" subdivision section with the handle cut away | `createMugMeridian` (`mugVesselSSegments`) |
+| Bowl | Analytic arcs in `vessel-profile.ts`. The lip is the Hermite `rimCurve`. | No `meridianFromGrid`. Pole packing is `warpMeridian`. Lip rings are `rimStripSteps` on the bowl surfaces, read by `emitRimStrip`. Do not route the bowl through the plate warp. |
 
 `createLatheVesselSurfaces` in `vessel-lathe.ts` is the switch.
 
@@ -33,10 +33,16 @@ Knots (or the analytic bowl profile) define the silhouette. The meridian warp de
    - Combine named-feature boosts with `Math.max` or by adding small terms. Multiplying two peaks lets one corner take the budget. That is what flattened the plate foot and well.
    - Find each feature with `peakTurnS` on that vessel's own samples. Plate `s` windows do not transfer to the vase.
    - Pass a tight neighborhood around each named turn to `pinWarp` (the peak, plus samples just before and after) so the inverse-CDF cannot skip it.
-5. Extend the silhouette test for the bands you did not touch. Plate: `kintsugi-plate-profile.test.ts` (`footRings`, `wellFloor`, `wellRise`, `lipRings`, `underRings`). Vase: `kintsugi-vase-profile.test.ts` (`footRings`, `bellyRings`, `lipRings`). A smoother target corner is a regression when any untouched band loses rings.
+5. Extend the silhouette test for the bands you did not touch. Plate: `kintsugi-plate-profile.test.ts` (`footRings`, `wellFloor`, `wellRise`, `lipRings`, `underRings`). Vase: `kintsugi-vase-profile.test.ts` (`footRings`, `bellyRings`, `lipRings`). Mug: `kintsugi-mug-profile.test.ts` (`footRings`, `wellRings`, `wallRings`, `lipRings`). A smoother target corner is a regression when any untouched band loses rings.
 
 ## Plate failure
 
 `createMeridianFromGrid` multiplied `outerLip * outerUnder * innerLip`. With `discVesselSSegments` at 104, that spent the rim (`s > 0.88`) and jumped from about `s = 0.38` to `s = 0.74` in one chord. The foot (`s ≈ 0.42–0.52`) and the well step (`s ≈ 0.52–0.66`) were still in the knots and gone from the mesh. The repair is `Math.max(innerLip, outerLip, outerUnder, foot, well)`, a `0.55` floor, and `pinWarp` anchors on the foot and the well.
 
 The vase already has the same lesson: `createTurnMeridian` adds a wall floor because a pure turn-weighted CDF chorded the belly and the gold followed those kinks.
+
+The mug knots are the subdivided Blender section, not a six-point sketch. `createMugMeridian` keeps a floor on the recess and the wall, and a wide boost across the foot fillet (`s ≈ 0.22–0.27`) and the rise into the wall. A peak only on the contact leaves that rise as one chord.
+
+## Bowl lip
+
+The pointed tips are not a knot problem. `rimCurve` is already a smooth roll; `emitRimStrip` was drawing it as two chords, and the outer one met the wall at about 1.35 rad. Leave `warpMeridian`, the analytic profile, and the gold sampler in `seams.ts` alone. Set `rimStripSteps` on the bowl surfaces until every chord turn is under 0.24 rad, and let the rim wall use those same `t` samples. Do not raise the shared default: plate, vase, and mug lips stay on two chords. Do not give the bowl `gridMeridian`.

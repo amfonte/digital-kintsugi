@@ -16,6 +16,10 @@ export type VesselMetrics = {
   centerY: number;
   height: number;
   maxRadius: number;
+  // Body radius used by glaze unwraps. Defaults to maxRadius. The mug pads
+  // maxRadius for handle framing; UV charts must stay on the revolved body or
+  // wall texels stretch vertically under the inflated scale.
+  uvRadius?: number;
   // "cap" packs fracture rings into a small curved pole (bowl foot). "disc"
   // is camera/glaze metadata for flat wells. The frozen cutter always fans
   // the pole at s = 0; these fields do not change that.
@@ -29,24 +33,20 @@ export type VesselMetrics = {
   sSegments?: number;
 };
 
+export function vesselUvRadius(metrics: VesselMetrics): number {
+  return Math.max(0.2, metrics.uvRadius ?? metrics.maxRadius);
+}
+
 export {
   discVesselSSegments,
   discVesselThetaSegments,
+  mugVesselSSegments,
   vaseVesselSSegments,
 } from "./vessel-grid";
 
-export type HandleSurfaces = {
-  innerAt: (u: number, v: number) => SurfaceSample;
-  innerFast: (u: number, v: number) => SurfaceSample;
-  innerPoint: (u: number, v: number) => Point3;
-  midpointAt: (u: number, v: number) => Point3;
-  outerAt: (u: number, v: number) => SurfaceSample;
-  outerFast: (u: number, v: number) => SurfaceSample;
-  outerPoint: (u: number, v: number) => Point3;
-};
-
 export type VesselSurfaces = {
-  handle?: HandleSurfaces;
+  // Mug only. The mesh is the evaluated Blender handle, not a swept tube.
+  handle?: boolean;
   innerAt: (theta: number, s: number) => SurfaceSample;
   // Fast sample: wobbled position + analytic (ideal-arc) normal, skipping the
   // finite-difference normal. Enough to orient a decal whose own shading normal
@@ -65,6 +65,8 @@ export type VesselSurfaces = {
   // Optional plate/vase ring map. Absent on the bowl, which keeps the pole warp.
   gridMeridian?: (u: number) => number;
   gridSegments?: number;
+  // Quads across the Hermite lip. Absent keeps the original two chords.
+  rimStripSteps?: number;
 };
 
 // Analytic bowl silhouette: both skins are vertically scaled circular arcs in
@@ -361,6 +363,12 @@ const bowlMetrics: VesselMetrics = {
   unwrap: "bowl-arc",
 };
 
+// The lip curve is already smooth. Two chords across it turn about 0.90 rad
+// at the crest and meet the wall at about 1.35 rad, which is the pointed tip
+// in side view. 32 chords keep every turn under 0.24 rad. The body still uses
+// the pole warp, and the gold sampler is unchanged.
+const bowlRimStripSteps = 32;
+
 export function createVesselSurfaces(presetId: string = defaultVesselPresetId): VesselSurfaces {
   const id = isVesselPresetId(presetId) ? presetId : defaultVesselPresetId;
   const lathe = createLatheVesselSurfaces(id);
@@ -502,5 +510,6 @@ export function createVesselSurfaces(presetId: string = defaultVesselPresetId): 
     outerPoint,
     rimAt,
     rimPoint,
+    rimStripSteps: bowlRimStripSteps,
   };
 }

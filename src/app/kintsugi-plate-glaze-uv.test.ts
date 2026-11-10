@@ -20,7 +20,7 @@ import {
   glazeTilingForForm,
   glazeUnwrapOffsetForForm,
 } from "./kintsugi/glaze-library";
-import { cylindricalUnwrapUvs } from "./kintsugi/scene";
+import { cylindricalUnwrapUvs, glazeTilesAround, glazeUvTransform } from "./kintsugi/scene";
 import { createVesselSurfaces } from "./kintsugi/vessel-profile";
 
 describe("kintsugi plate glaze uv", () => {
@@ -232,9 +232,34 @@ describe("kintsugi plate glaze uv", () => {
 
     const mug = createVesselSurfaces("mug");
     const mugLookup = createRadialGlazeDiscLookup(mug, 3);
+    const mugFloor = mug.innerPoint(0.2, 0.08);
+    const mugInnerWall = mug.innerPoint(0.2, 0.55);
+    const mugOuterWall = mug.outerPoint(0.2, 0.55);
+    const mugOuterFoot = mug.outerPoint(0.2, Math.max(0.02, mugLookup.outerJoinS - 0.08));
+    const mugOuterAboveFoot = mug.outerPoint(
+      0.2,
+      Math.min(0.98, mugLookup.outerJoinS + 0.08),
+    );
 
     expect(mugLookup.stripChart).toBe("cylinder");
     expect(mugLookup.stripTiles % glazeStripTileMultiple).toBe(0);
+    // Mug rim crest can push outerLipJoinS to 1; cylinder walls must still
+    // join at the foot steep or the outer body keeps the polar disc smear.
+    expect(mugLookup.uvAt(mugFloor.x, mugFloor.y, mugFloor.z).island).toBe("disc");
+    expect(mugLookup.uvAt(mugInnerWall.x, mugInnerWall.y, mugInnerWall.z).island).toBe(
+      "strip",
+    );
+    expect(mugLookup.uvAt(mugOuterWall.x, mugOuterWall.y, mugOuterWall.z).island).toBe(
+      "strip",
+    );
+    expect(mugLookup.uvAt(mugOuterFoot.x, mugOuterFoot.y, mugOuterFoot.z).island).toBe(
+      "disc",
+    );
+    expect(
+      mugLookup.uvAt(mugOuterAboveFoot.x, mugOuterAboveFoot.y, mugOuterAboveFoot.z).island,
+    ).toBe("strip");
+    expect(mugLookup.maxRadius).toBeCloseTo(mug.metrics.uvRadius ?? mug.metrics.maxRadius, 5);
+    expect(mugLookup.maxRadius).toBeLessThan(mug.metrics.maxRadius - 0.2);
 
     for (const preset of glazePresets) {
       if (preset.unwrap === "cylindrical") {
@@ -254,6 +279,45 @@ describe("kintsugi plate glaze uv", () => {
       expect(bowlTiling).toBe(preset.tiling);
       expect(vaseTurns).toBe(preset.id === "marble" ? 2 : 3);
       expect(mugTurns).toBe(2);
+
+      // Mug walls sample conformal uv1 * stripRepeat, not aGlazeStripUv turns.
+      const live = glazeUvTransform(preset, "mug");
+
+      expect(live.stripRepeat).toBeCloseTo(mugTurns / glazeTilesAround, 5);
+
+      // Plate underside strips are polar (same 0.5-centered space as disc) so
+      // glazeStripOffset must match disc re-centering. Vase cylindrical strips
+      // must stay at stripOffset 0 — disc re-centering slides theta/v.
+      const plate = glazeUvTransform(preset, "plate");
+      const vase = glazeUvTransform(preset, "vase");
+
+      expect(plate.stripOffsetX).toBeCloseTo(plate.offsetX, 5);
+      expect(plate.stripOffsetY).toBeCloseTo(plate.offsetY, 5);
+      expect(plate.stripRepeat).toBeCloseTo(plate.repeat, 5);
+      expect(vase.stripOffsetX).toBe(0);
+      expect(vase.stripOffsetY).toBe(0);
+      expect(plate.offsetX).toBeCloseTo(0.5 * (1 - plate.repeat), 5);
+      expect(plate.offsetY).toBeCloseTo(0.5 * (1 - plate.repeat), 5);
+
+      // After transform, lip-join disc and strip samples must still meet.
+      const plateLookup = createRadialGlazeDiscLookup(
+        createVesselSurfaces("plate"),
+        3,
+      );
+      const lip = createVesselSurfaces("plate").outerPoint(0.25, plateLookup.outerLipJoinS);
+      const lipUv = plateLookup.uvAt(lip.x, lip.y, lip.z);
+      const discAfter = {
+        u: lipUv.discU * plate.repeat + plate.offsetX,
+        v: lipUv.discV * plate.repeat + plate.offsetY,
+      };
+      const stripAfter = {
+        u: lipUv.stripU * (plate.stripRepeat ?? plate.repeat) + (plate.stripOffsetX ?? 0),
+        v: lipUv.stripV * (plate.stripRepeat ?? plate.repeat) + (plate.stripOffsetY ?? 0),
+      };
+
+      expect(Math.hypot(stripAfter.u - discAfter.u, stripAfter.v - discAfter.v)).toBeLessThan(
+        0.05,
+      );
     }
   });
 
@@ -355,6 +419,20 @@ describe("kintsugi plate glaze uv", () => {
     expect(mugIsland.enabled).toBe(true);
     expect(mugIsland.cylindricalStrip).toBe(true);
     expect(bowlIsland.enabled).toBe(false);
+    expect(bowlIsland.cylindricalStrip).toBe(true);
+    // Mug disc glazes also ride the conformal uv1 wall strip so speckles stay
+    // square; vase disc glazes keep the arc-length aGlazeStripUv chart.
+    const mugSpeckled = glazeIslandFlags(
+      "mug",
+      glazePresets.find((preset) => preset.id === "speckled-ceramic")!,
+    );
+    const vaseSpeckled = glazeIslandFlags(
+      "vase",
+      glazePresets.find((preset) => preset.id === "speckled-ceramic")!,
+    );
+
+    expect(mugSpeckled.cylindricalStrip).toBe(true);
+    expect(vaseSpeckled.cylindricalStrip).toBe(false);
     expect(lookup.uvAt(floor.x, floor.y, floor.z).island).toBe("disc");
     expect(lookup.uvAt(underside.x, underside.y, underside.z).island).toBe("disc");
     expect(lookup.uvAt(wall.x, wall.y, wall.z).island).toBe("strip");
@@ -384,6 +462,52 @@ describe("kintsugi plate glaze uv", () => {
     expect(pouredV(conformalNeck.v)).toBeGreaterThan(0.5);
     expect(pouredV(conformalLower.v)).toBeGreaterThan(0.1);
     expect(pouredV(conformalLower.v)).toBeLessThan(0.2);
+  });
+
+  it("kintsugi acceptance: plate glazed ceramic matches bowl cylindrical uv1, not polar disc", () => {
+    const glazed = glazePresets.find((preset) => preset.id === "glazed-ceramic")!;
+    const plate = glazeUvTransform(glazed, "plate");
+    const bowl = glazeUvTransform(glazed, "bowl");
+    const plateFlags = glazeIslandFlags("plate", glazed);
+    const bowlFlags = glazeIslandFlags("bowl", glazed);
+    const plateMarble = glazeIslandFlags(
+      "plate",
+      glazePresets.find((preset) => preset.id === "marble")!,
+    );
+
+    expect(glazed.unwrap).toBe("cylindrical");
+    // Full-body uv1 like the bowl — polar island would starburst the pour grain
+    // into the foot. Disc presets still keep plate polar island + mirror.
+    expect(plateFlags.enabled).toBe(false);
+    expect(plateFlags.cylindricalStrip).toBe(true);
+    expect(plateMarble.enabled).toBe(true);
+    expect(plateMarble.cylindricalStrip).toBe(false);
+    expect(plate.channel).toBe(0);
+    expect(bowl.channel).toBe(0);
+    expect(bowlFlags.cylindricalStrip).toBe(true);
+    expect(bowlFlags.enabled).toBe(false);
+    expect(plate.stripOffsetY).toBeCloseTo(glazeUnwrapOffsetForForm(glazed, "plate"), 4);
+    expect(bowl.stripOffsetY).toBeCloseTo(glazeUnwrapOffsetForForm(glazed, "bowl"), 4);
+    expect(plate.stripRepeat).toBeCloseTo(bowl.stripRepeat ?? 0, 5);
+    expect(plate.stripOffsetY).toBeCloseTo(bowl.stripOffsetY ?? 0, 4);
+    expect(plate.stripRepeat).toBeCloseTo(0.6666666666666666, 5);
+  });
+
+  it("kintsugi acceptance: cylindrical forms never flip texture.channel across the catalog", () => {
+    for (const formId of ["bowl", "plate", "vase", "mug"] as const) {
+      for (const preset of glazePresets) {
+        expect(glazeUvTransform(preset, formId).channel).toBe(0);
+      }
+    }
+  });
+
+  it("kintsugi acceptance: island-off cylindrical body samples strip Uv when strip flag is on", () => {
+    const patched = applyGlazeIslandShaderPatches(meshPhysicalVertex, meshPhysicalFragment);
+
+    expect(patched.fragmentShader).toContain("uniform float glazeCylindricalStrip");
+    expect(patched.fragmentShader).toMatch(
+      /glazeIslandEnabled < 0\.5[\s\S]*?glazeCylindricalStrip > 0\.5[\s\S]*?stripUv/,
+    );
   });
 
   it("kintsugi acceptance: plate disc glaze shader patches Three includes before they expand", () => {
@@ -416,5 +540,7 @@ describe("kintsugi plate glaze uv", () => {
     expect(patched.fragmentShader).toContain("clamp(vGlazeIsland, 0.0, 1.0)");
     expect(patched.fragmentShader).toContain("mix(stepMix, rampMix, useRamp)");
     expect(patched.fragmentShader).toContain("mix(discSample, stripSample, islandMix)");
+    expect(patched.fragmentShader).toContain("glazeHandleTriplanar");
+    expect(patched.vertexShader).toContain("aGlazeHandle");
   });
 });

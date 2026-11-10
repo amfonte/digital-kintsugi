@@ -1,8 +1,12 @@
+import { createMugHandleGlazeChart } from "./handle-glaze-uv";
 import type { Point3, VesselSurfaces } from "./vessel-profile";
+import { vesselUvRadius } from "./vessel-profile";
 
 export type RadialGlazeDiscUv = {
   discU: number;
   discV: number;
+  // 0 = body UV, 1 = full handle triplanar. Soft values feather the fillet ring.
+  handle: number;
   island: "disc" | "strip";
   islandMix: number;
   stripU: number;
@@ -25,19 +29,33 @@ export type RadialGlazeDiscLookup = {
     x: number,
     y: number,
     z: number,
-    options?: { referenceTheta?: number },
+    options?: { referenceHandleAround?: number; referenceTheta?: number },
   ) => RadialGlazeDiscUv;
 };
 
 export type RadialHybridGlazeUvs = {
   disc: Float32Array;
+  handle: Float32Array;
   island: Float32Array;
   strip: Float32Array;
 };
 
+// Must match scene.ts glazeTilesAround: mug walls sample conformal uv1 at that
+// density, and the handle tube chart has to land in the same world texel size.
+const glazeCylindricalTilesAround = 6;
+
 const profileSamples = 192;
 const rimSamples = 16;
 const handleSkip = 0.08;
+// Matches mugHandleCage: strap + fillet sit on +X proud of the revolved wall.
+// Distance-to-profile alone misses the fillet (still near the lathe), which is
+// where cylindrical uv1 smears chips into streaks at the strap roots. Thresholds
+// sit slightly inside the weld so the soft feather covers the stretch band;
+// the ring was a hard 0/1 mask at the old 0.34 / 0.46 cut.
+const mugHandleMinX = 0.24;
+const mugHandleMinRho = 0.32;
+const mugHandleFeatherX = 0.1;
+const mugHandleFeatherRho = 0.1;
 // Shallow cups stay polar; the strip starts where the meridian actually stands
 // up. A small Y-epsilon join sat in the plate well and cut a sawtooth ring.
 const discSlopeLimit = 0.325; // tan(18°)
@@ -58,6 +76,24 @@ function wrapTheta(theta: number, reference: number): number {
   const delta = theta - reference;
 
   return reference + delta - 2 * Math.PI * Math.round(delta / (2 * Math.PI));
+}
+
+function smoothstep(edge0: number, edge1: number, value: number): number {
+  const t = Math.min(1, Math.max(0, (value - edge0) / Math.max(edge1 - edge0, 1e-6)));
+
+  return t * t * (3 - 2 * t);
+}
+
+function mugHandleWeight(x: number, rho: number, offProfile: boolean): number {
+  if (offProfile) {
+    return 1;
+  }
+
+  // Product of the two soft edges so only the +X fillet rises, not the whole wall.
+  return (
+    smoothstep(mugHandleMinX - mugHandleFeatherX, mugHandleMinX + mugHandleFeatherX, x) *
+    smoothstep(mugHandleMinRho - mugHandleFeatherRho, mugHandleMinRho + mugHandleFeatherRho, rho)
+  );
 }
 
 function isDiscSlope(dr: number, dy: number): boolean {
@@ -283,7 +319,7 @@ export function createRadialGlazeDiscLookup(
   surfaces: VesselSurfaces,
   discScale: number,
 ): RadialGlazeDiscLookup {
-  const maxRadius = Math.max(surfaces.metrics.maxRadius, 1e-6);
+  const maxRadius = Math.max(vesselUvRadius(surfaces.metrics), 1e-6);
   const last = profileSamples - 1;
   const sAt = new Float64Array(profileSamples);
   const innerR = new Float64Array(profileSamples);
@@ -368,6 +404,13 @@ export function createRadialGlazeDiscLookup(
   );
   const vScale = discScale / maxRadius;
   const uPerRadian = stripTiles / (2 * Math.PI);
+  // Mug walls sample conformal uv1 (tilesAround / 2π / radius). The handle tube
+  // chart must use that same world density or chips change size at the weld.
+  const handleUvPerWorld =
+    surfaces.handle === true
+      ? glazeCylindricalTilesAround / (2 * Math.PI) / maxRadius
+      : uPerRadian / maxRadius;
+  const handleChart = surfaces.handle === true ? createMugHandleGlazeChart() : null;
   // Plate wells are flat, so meridian arc from the pole equals xz radius until
   // the bullnose. Using that arc as the polar radius lets chips run the well,
   // over the lip, and down the outer fillet on one chart. At the underside
@@ -414,6 +457,9 @@ export function createRadialGlazeDiscLookup(
         ? theta
         : wrapTheta(theta, options.referenceTheta);
     const polarStrip = stripChart === "polar";
+    const offProfile = hit.dist >= handleSkip * handleSkip;
+    const mugHandle =
+      handleChart !== null ? mugHandleWeight(x, rho, offProfile) : 0;
     const pathR =
       vScale *
       (hit.kind === "inner"
@@ -425,25 +471,47 @@ export function createRadialGlazeDiscLookup(
     const discV = polarStrip ? 0.5 + pathR * Math.sin(theta) : 0.5 + r * Math.sin(theta);
     const stripArc = stripV(hit.kind, hit.arc);
     const matchedR = pathRJoin * (rho / outerLipJoinRho);
-    const stripU = polarStrip ? 0.5 + matchedR * Math.cos(theta) : wrapped * uPerRadian;
-    const stripVValue = polarStrip ? 0.5 + matchedR * Math.sin(theta) : stripArc;
+    // Mug handle sits off the lathe: cylindrical (theta, height) and sagittal
+    // (z, y) both collapse the tube on the outer crest. A medial tube chart
+    // keeps U around the strap and V along it at body texel density.
+    let stripU = polarStrip
+      ? 0.5 + matchedR * Math.cos(theta)
+      : wrapped * uPerRadian;
+    let stripVValue = polarStrip ? 0.5 + matchedR * Math.sin(theta) : stripArc;
+
+    if (mugHandle > 0.5 && handleChart) {
+      const handleUv = handleChart.at(x, y, z, {
+        referenceAround: options?.referenceHandleAround,
+      });
+
+      stripU = handleUv.around * handleUvPerWorld;
+      stripVValue = handleUv.along * handleUvPerWorld;
+    }
+    // Cylinder walls (vase/mug) join at the foot steep, outerJoinS. outerLipJoin
+    // is the plate underside chart seam: on a mug the rim crest flattens enough
+    // to look like a disc shelf, so outerLipJoin lands at s=1 and the whole
+    // outer wall would stay on the polar disc — the vertical smear in the
+    // screenshots. Plate keeps the lip join on the polar path below.
     const islandMix =
-      hit.dist >= handleSkip * handleSkip
+      mugHandle > 0.5
         ? 1
-        : polarStrip
-          ? hit.kind === "outer"
-            ? 1 - islandWeight(hit.s, outerLipJoin)
-            : 0
-          : hit.kind === "inner"
-            ? islandWeight(hit.s, innerJoinS)
-            : hit.kind === "outer"
-              ? islandWeight(hit.s, outerLipJoin)
-              : 1;
+        : offProfile
+          ? 1
+          : polarStrip
+            ? hit.kind === "outer"
+              ? 1 - islandWeight(hit.s, outerLipJoin)
+              : 0
+            : hit.kind === "inner"
+              ? islandWeight(hit.s, innerJoinS)
+              : hit.kind === "outer"
+                ? islandWeight(hit.s, outerJoinS)
+                : 1;
     const disc = islandMix < 0.5;
 
     return {
       discU,
       discV,
+      handle: mugHandle,
       island: disc ? "disc" : "strip",
       islandMix,
       stripU,
@@ -501,12 +569,35 @@ export function radialHybridUnwrapUvs(
   const disc = new Float32Array(vertexCount * 2);
   const strip = new Float32Array(vertexCount * 2);
   const island = new Float32Array(vertexCount);
+  const handle = new Float32Array(vertexCount);
 
   for (let triangle = 0; triangle < positions.length; triangle += 9) {
     const reference = Math.atan2(positions[triangle + 2], positions[triangle]);
+    const first = lookup.uvAt(
+      positions[triangle],
+      positions[triangle + 1],
+      positions[triangle + 2],
+      { referenceTheta: reference },
+    );
+    // Tube U has an atan2 branch cut around the strap. Re-anchor the other two
+    // corners to the first corner's around-angle so a triangle never spans the
+    // full texture the way the cylindrical wall unwrap avoids the seam.
+    let handleAroundRef: number | undefined;
+
+    if (first.handle > 0.5) {
+      const handleChart = createMugHandleGlazeChart();
+
+      handleAroundRef =
+        handleChart.at(
+          positions[triangle],
+          positions[triangle + 1],
+          positions[triangle + 2],
+        ).around / handleChart.tubeRadius;
+    }
 
     for (let index = triangle; index < triangle + 9; index += 3) {
       const uv = lookup.uvAt(positions[index], positions[index + 1], positions[index + 2], {
+        referenceHandleAround: handleAroundRef,
         referenceTheta: reference,
       });
       const vertex = index / 3;
@@ -517,10 +608,11 @@ export function radialHybridUnwrapUvs(
       strip[offset] = uv.stripU;
       strip[offset + 1] = uv.stripV;
       island[vertex] = uv.islandMix;
+      handle[vertex] = uv.handle;
     }
   }
 
-  return { disc, island, strip };
+  return { disc, handle, island, strip };
 }
 
 export function pickedHybridUnwrapUvs(

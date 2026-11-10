@@ -15,9 +15,11 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 ### Renderer
 
 - Decision: Custom three.js WebGL renderer (explicit `webgl2` context) drawing a
-  procedural lathe-generated bowl, per-shard fracture meshes with bisque fracture
-  walls, and swept gold seam ribbons; PMREM RoomEnvironment reflections with ACES
-  tone mapping and a baked contact-shadow disc instead of shadow maps.
+  procedural lathe-generated vessel (bowl/plate/vase), with the mug glaze taken
+  from the evaluated Blender Mug shell so body and handle stay one manifold
+  mesh; per-shard fracture with bisque walls and swept gold seams; PMREM
+  RoomEnvironment reflections with ACES tone mapping and a baked contact-shadow
+  disc instead of shadow maps.
 - Reason: The request requires real mesh fracture (not textures), specular gold
   highlights, and an orbitable 3D object; only a WebGL scene renderer satisfies
   that, and baked shadows keep frame gaps inside budget on software WebGL.
@@ -90,6 +92,712 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
   software WebGL).
 
 ## Decision Trail
+
+### Iteration - Plate glazed ceramic matches bowl cylindrical
+
+- Request: Marble/terrazzo/speckle plate undersides look correct again, but
+  plate glazed ceramic used a polar/starburst projection the user rejected —
+  it has always matched the bowl pour projection, not a radial disc.
+- Task type: Renderer visual mismatch (Tier 3).
+- User-visible result: Plate + glazed-ceramic uses the same full-body uv1
+  cylindrical strip as the bowl (stripRepeat 2/3, unwrapOffset -0.426, island
+  off). Disc presets keep polar island + mirrored underside.
+- Source/reference checked: User screenshots (plate underside starburst vs
+  bowl banded pour); prior worklog wrongly forced plate onto polar disc;
+  acceptance now asserts plateFlags.cylindricalStrip && !enabled and matching
+  bowl stripOffsetY/stripRepeat.
+- Docs/contracts read: workflow.md, decision-contract.md, runtime-boundary.md,
+  renderer-technique.md, component-rules.md, systematic-debugging.
+- Contract rules applied: `workflow-required`, `renderer-technique-inventory`.
+- Decision: Remove `formId !== "plate"` cylindrical gates. Plate poured glaze
+  keeps island disabled so the whole shell samples uv1; plate disc presets
+  still enable polar island.
+- Alternatives rejected: Keeping polar disc on plate glazed (starburst foot);
+  enabling island+cylindricalStrip on plate (well/rim stay polar and still
+  starburst).
+- State/output mapping: `glazeIslandFlags("plate", glazed)` → enabled false,
+  cylindricalStrip true; `glazeUvTransform(glazed, "plate")` → cylindrical
+  strip fields identical to bowl.
+- Files changed: `src/app/kintsugi/glaze-library.ts`,
+  `src/app/kintsugi/scene.ts`, `src/app/kintsugi-plate-glaze-uv.test.ts`,
+  `docs/toolcraft/agent-worklog.md`.
+- Verification: Vitest 10/10 glaze suites; browser plate underside glazed
+  ceramic after hard refresh.
+- Skipped: Full final/perf (Tier 3 incremental).
+- Risks: Short plate meridian may need a plate-specific unwrapOffset later;
+  pole singularity at the foot center remains inherent to cylindrical unwrap.
+
+### Iteration - Plate polar strip re-centering (underside mirror)
+
+- Request: User screenshots — plate glazed ceramic polar/starburst; marble/
+  terrazzo/speckle underside no longer mirrors (lazy fade into flat disc); mug
+  body still looks broken. Asked whether to admit failure and revert to HEAD.
+- Task type: Renderer visual mismatch (Tier 3). Root-cause; do not revert.
+- User-visible result: Plate disc glazes re-center `aGlazeStripUv` with the same
+  `0.5*(1-repeat)` offset as the polar disc map, so the underside mirrored
+  chart meets the lip again. Vase cylindrical strips stay at stripOffset 0.
+- Source/reference checked: Live transforms — with stripOffset forced to 0,
+  lip-join disc vs strip gap after tiling was ~0.47 (broken). Matching offsets
+  → gap 0. Live CDP after fix: plate terrazzo `stripOff === mapOff === 0.25`.
+  Mug live state already had island=1 / cyl=1 / uv1 on walls — remaining mug
+  seam look is not the channel-0 path; separate from this plate fix.
+- Docs/contracts read: workflow.md, decision-contract.md, runtime-boundary.md,
+  renderer-technique.md, systematic-debugging.
+- Contract rules applied: `workflow-required`, `renderer-technique-inventory`.
+- Decision: `glazeUvTransform` polarStrip (`formId === "plate"`) publishes
+  stripOffsetX/Y = disc.offsetX/Y; vase keeps 0. Do not revert to
+  `2921f77` (plate silhouette only) — vase/mug/handle/glaze work is uncommitted.
+- Alternatives rejected: Hard revert (destroys uncommitted vase/mug); putting
+  disc re-centering on vase strips again (that was the vase→plate slide).
+- State/output mapping: plate island disc presets → stripOffset mirrors disc
+  re-centering; acceptance asserts lip-join gap after transform < 0.05.
+- Files changed: `src/app/kintsugi/scene.ts`,
+  `src/app/kintsugi-plate-glaze-uv.test.ts`, `docs/toolcraft/agent-worklog.md`.
+- Verification: Vitest 10/10 glaze suites; live import confirms plate marble/
+  terrazzo stripOffset matches disc offset.
+- Skipped: Full final/perf. Mug body seam/filtering still needs a follow-up;
+  plate glazed-ceramic on polar disc still shows directional grain starburst
+  by unwrap choice (cylindrical on plate was rejected earlier as rim smear).
+- Risks: User visual QA still required on plate underside mirror and mug.
+  Recommend WIP commits for dialed models before any further risky glaze work.
+
+### Iteration - Stable channel 0: stop MAP_UV form-toggle leak
+
+- Request: After enough form toggles, bowl glazed ceramic broke into vertical
+  disc panels / smear — gate checks were supposed to isolate forms. User gave
+  one last chance before throwing away vase/mug work / reverting.
+- Task type: Renderer visual mismatch (Tier 3). Root-cause fix, not revert.
+- User-visible result: Form×glaze toggles can no longer leave Three's compiled
+  `MAP_UV` on the wrong UV set. Bowl poured glazes keep cylindrical wrap via
+  strip/uv1 uniforms while every map texture stays on channel 0.
+- Source/reference checked: Live CDP reproduction — bowl after
+  plate→speckled→glazed→bowl showed `map.channel === 1` but compiled
+  `#define MAP_UV uv` (`LEAK: true`). Three only recomputes `getChannel()` when
+  `material.version` changes; form switches rewrote `texture.channel` without
+  `needsUpdate`.
+- Docs/contracts read: workflow.md, decision-contract.md, runtime-boundary.md,
+  renderer-technique.md, component-rules.md, systematic-debugging.
+- Contract rules applied: `workflow-required`, `renderer-technique-inventory`.
+- Decision: Never flip `texture.channel` to 1. Bowl/vase cylindrical pours set
+  `glazeCylindricalStrip` and put wrap/offset on strip uniforms; fragment samples
+  strip when island mixing is off. Program cache key → `…v8-cyl-body`.
+- Alternatives rejected: Blind revert to plate-silhouette HEAD (destroys
+  vase/mug/handle work); `needsUpdate` on every channel flip (reintroduces
+  program thrash / orphaned uniform bags that caused earlier leaks).
+- State/output mapping: `glazeIslandFlags` cylindricalStrip for non-plate
+  cylindrical presets; `glazeUvTransform` always `channel: 0` + strip fields;
+  `glazeBodyIslandTex` honors `glazeCylindricalStrip` when island is off.
+- Files changed: `src/app/kintsugi/glaze-library.ts`,
+  `src/app/kintsugi/glaze-island-shader.ts`, `src/app/kintsugi/scene.ts`,
+  `src/app/kintsugi-plate-glaze-uv.test.ts`, `docs/toolcraft/agent-worklog.md`.
+- Verification: Vitest 10/10 plate/mug glaze suites; browser CDP — prior leak
+  sequence now `FIXED: true`; 40 form×glaze stress combos → 0 channel/MAP_UV
+  mismatches; bowl glazed keeps stripOffY -0.426 + stripRep 2/3.
+- Skipped: Full `verify:final` / perf (Tier 3 incremental). No commit unless
+  user asks for the dialed-in model backlog.
+- Risks: Glazed-ceramic wood grain still reads streaky under cylindrical wrap
+  (dialed tiling/offset), which is separate from the MAP_UV leak. Hard refresh
+  once so the v8 program replaces any HMR-stale compile.
+
+### Iteration - Plate glazed ceramic no longer rides cylindrical uv1
+
+- Request: User still saw broken plate/mug materials after the uniform-gate fix;
+  also asked why HEAD is still the plate-silhouette commit despite dial-in
+  commits being requested per model.
+- Task type: Renderer visual mismatch (Tier 3) + process/git honesty.
+- User-visible result: Plate + glazed-ceramic uses polar disc channel 0 with
+  disc re-centering offsets, not bowl cylindrical uv1 + unwrapOffset (-0.426).
+  Bowl/vase/mug glazed cylindrical paths unchanged. Commit history was not
+  rewritten this pass — vase/mug/glaze work remains uncommitted on main.
+- Source/reference checked: Live CDP before fix showed plate glazed
+  `map.channel === 1`, `offsetY === -0.426` (bowl cylindrical chart) with
+  concentric/smear rings matching user screenshots; served
+  `glazeUvTransform(glazed, "plate")` after fix returns channel 0.
+- Docs/contracts read: workflow.md, decision-contract.md, runtime-boundary.md,
+  component-rules.md, renderer-technique.md, systematic-debugging.
+- Contract rules applied: `workflow-required`, `renderer-technique-inventory`.
+- Decision: Gate the cylindrical branch with `formId !== "plate"`. Plate is a
+  flat radial disc; the poured cylindrical wall chart cannot own its maps.
+- Alternatives rejected: Enabling island+cylindricalStrip on plate (plate bake
+  marks well/rim as disc-only); git revert of silhouette commit (unrelated).
+- State/output mapping: `glazeUvTransform` plate+cylindrical → disc path;
+  `glazeIslandFlags("plate", glazed)` stays disabled (pure disc sample).
+- Files changed: `src/app/kintsugi/scene.ts`,
+  `src/app/kintsugi-plate-glaze-uv.test.ts`, `docs/toolcraft/agent-worklog.md`.
+- Verification: Vitest plate/mug glaze suites pass (8 tests); browser plate
+  speckled OK; plate glazed after mug→plate no longer on channel 1 transform;
+  mug marble still shows cylindrical branch-cut seam (UV quality, not map leak).
+- Skipped: Full `verify:final` / perf (Tier 3 incremental). No commit this pass
+  unless user requests the backlog of dialed-in model commits.
+- Risks: Glazed ceramic’s pour grain still reads as large streaks on polar
+  plate at current tiling — may need a plate `formTiling` pass; mug vertical
+  seam on disc glazes is the conformal uv1 branch cut, not cross-form leak.
+
+### Iteration - Stop cross-form glaze program/uniform orphaning
+
+- Request: Material still "leaks" navigating bowl/plate/vase/mug and glaze
+  swatches; user asked whether to revert to last commit.
+- Task type: Renderer visual mismatch (Tier 3). No revert — last commit is the
+  plate silhouette work; the bug is in uncommitted glaze island shader wiring.
+- User-visible result: Form×glaze toggles keep the selected map identity (no
+  wood bleeding into marble) and keep strip/island uniforms live. Soft island
+  blend haze on vase walls and polar rim stretch on plate remain UV-quality
+  follow-ups, not wrong-texture leaks.
+- Source/reference checked: Live browser CDP after hard refresh; Three.js
+  `WebGLRenderer.getProgram` (custom uniforms only injected on first acquire per
+  cache key); user screenshots showing wood/marble composite and form desync.
+- Docs/contracts read: workflow.md, decision-contract.md, runtime-boundary.md,
+  systematic-debugging, renderer-technique.md, component-rules.md (verify path).
+- Contract rules applied: `renderer-technique-inventory`, `workflow-required`.
+- Decision: Keep one stable island program cache key always
+  (`…v7-always`). Gate mixing with `glazeIslandEnabled` / `glazeCylindricalStrip`
+  uniforms instead of flipping `glaze-island` ↔ `glaze-std` (that swap replaced
+  `materialProperties.uniforms` and reused the island program without
+  `onBeforeCompile`, orphaning strip uniforms). Defer dispose of previous glaze
+  maps until the next preset's images have pixels. Always bake strip/island/
+  handle attrs (zeros on bowl).
+- Alternatives rejected: Full git revert (throws away plate silhouette + mug
+  handle work); `needsUpdate` on cylindricalStrip flip (same cache key → no-op
+  or worse orphaning); per-toggle cache-key nonce (WebGL program leak).
+- State/output mapping: `setGlazeIslandUv` → uniforms only; `loadGlazeTextures`
+  generation token + deferred dispose; geometry always ships island attrs.
+- Files changed: `src/app/kintsugi/glaze-island-shader.ts`,
+  `src/app/kintsugi/scene.ts`, `src/app/kintsugi-mug-handle-triplanar.test.ts`,
+  `docs/toolcraft/agent-worklog.md`.
+- Verification: Vitest plate/mug glaze tests pass; browser CDP stress of 8 forms
+  × 6 glazes → 0 uniform/cache mismatches; UI path mug→plate+marble and
+  vase+terrazzo show correct map identity.
+- Skipped: Full `verify:final` / perf (Tier 3 incremental; not first-working or
+  delivery).
+- Risks: Plate rim polar stretch and vase island soft-blend chip ghosting still
+  need a dedicated UV pass; not the same as texture identity leak.
+
+### Iteration - Fix vase/mug → plate glaze strip offset leak
+
+- Request: Toggling vase/mug to plate messes up all materials again after the
+  freeze/handle pass claimed to fix glaze toggles.
+- Task type: Renderer visual mismatch (Tier 3). Form-switch UV uniforms.
+- User-visible result: Plate disc glazes keep polar re-centering on
+  texture.offset only. Wall strip offset stays 0 after vase/mug → plate, so
+  rim/underside charts no longer slide. Form switches re-sync island/strip/
+  handle + texture channel even when the glaze id is unchanged.
+- Source/reference checked: Live CDP after mug→plate marble showed
+  glazeStripOffset = disc centering (0.33, 0.33) while vase correctly used
+  (0, 0); browser screenshots of streaked plate marble.
+- Docs/contracts read: docs/toolcraft/workflow.md,
+  docs/toolcraft/decision-contract.md,
+  docs/toolcraft/core/runtime-boundary.md,
+  docs/toolcraft/renderer-technique.md,
+  docs/toolcraft/acceptance-testing.md,
+  .claude/skills/systematic-debugging/SKILL.md.
+- Contract rules applied: acceptance-product-observable, workflow-required.
+- Decision: (1) glazeUvTransform always publishes stripOffset 0 / stripRepeat
+  for island disc forms (plate included), not only vase. (2) Strip setter
+  fallbacks use 0, never disc offsetX/Y. (3) setVesselPreset calls
+  syncGlazeFormTransforms + applyGlazeUvTransform. (4) setGlazeIslandUv
+  needsUpdate when cylindricalStrip flips.
+- Alternatives rejected: Reloading textures on every form switch (wasteful;
+  channel/repeat updates are enough). Clearing glazeShader on island-off
+  (breaks strip writes when the island program is cache-reused).
+- State/output mapping: vessel.form → appliedVesselPreset →
+  glazeUvTransform(form) → texture.channel/repeat + glazeStrip* uniforms →
+  island fragment mix on canvasContent.
+- Files changed: src/app/kintsugi/scene.ts,
+  src/app/kintsugi/glaze-island-shader.ts,
+  src/app/kintsugi-plate-glaze-uv.test.ts,
+  docs/toolcraft/agent-worklog.md.
+- Verification: vitest plate/mug glaze UV + handle suites pass; browser
+  mug→plate and vase→plate leave stripOffset (0,0); glazed↔speckled island
+  round-trip restores island program with plate strip fields.
+- Skipped checks: full verify:perf (not first working version; not a perf
+  complaint). Tier 3 targeted browser + unit only.
+- Risks: Plate+glazed-ceramic still uses pure cylindrical uv1 (pole singularity
+  on the flat well) — preset unwrap choice, not this leak. Vase disc walls
+  still use arc-length aGlazeStripUv (vertical stretch) unlike mug conformal
+  uv1.
+
+### Iteration - Restore vase/mug glaze freezes, soft handle blend
+
+- Request: Vase/mug materials regress after handle work (wrap counts changed,
+  toggles look wrong); then remove handle fillet stretch + ring seam.
+- Task type: Renderer visual mismatch (Tier 3). Glaze UV + island shader.
+- User-visible result: Vase speckled/marble/terrazzo/clay wrap freezes restored
+  to prior formTiling/offset. Mug disc glazes keep conformal uv1 strip. Glaze
+  swatch switches rewrite strip uniforms immediately. Mug handle uses a soft
+  0–1 weight feathering body UV into object-space triplanar across the fillet.
+- Source/reference checked: User screenshots of vase banding, mug clay bands,
+  and handle fillet stretch/ring on clay/marble/terrazzo. git HEAD glaze-library
+  formTiling freeze vs uncommitted retargeted gates.
+- Docs/contracts read: docs/toolcraft/workflow.md,
+  docs/toolcraft/decision-contract.md,
+  docs/toolcraft/core/runtime-boundary.md,
+  docs/toolcraft/core/performance.md,
+  docs/toolcraft/renderer-technique.md,
+  docs/toolcraft/performance.md,
+  docs/toolcraft/acceptance-testing.md,
+  .claude/skills/brainstorming/SKILL.md,
+  .claude/skills/writing-plans/SKILL.md.
+- Contract rules applied: acceptance-product-observable,
+  renderer-technique-inventory, workflow-required.
+- Decision: (1) Revert vase formTiling/offset that the handle pass retargeted
+  and restore gate asserts that had been rewritten to match the regression.
+  (2) Keep mug-only cylindricalStrip + live stripRepeat gate
+  (`glazeUvTransform.stripRepeat === mugTurns/glazeTilesAround`).
+  (3) Reset strip/cylindrical/handle-scale uniforms inside applyGlazePreset
+  before map load so toggles cannot keep a prior wrap. (4) Soft handle weight
+  + wider fillet thresholds; shader mixes body island sample with triplanar.
+  (5) Handle triplanar scale = (glazeUPerRadian/radius)*stripRepeat so density
+  matches the live wall, not the baked 6-tile chart (that mismatch was a ring).
+- Alternatives rejected: Whole-mug triplanar (would change vase/body identity).
+  Leaving retargeted vase gates (would lock the regression). Hard binary handle
+  cut (visible ring).
+- State/output mapping: No new controls. vessel.form + glazePreset drive
+  glazeUvTransform / aGlazeHandle; soft weight baked at fracture rebuild.
+- Files changed: src/app/kintsugi/glaze-library.ts,
+  src/app/kintsugi/scene.ts, src/app/kintsugi/glaze-disc-uv.ts,
+  src/app/kintsugi/glaze-island-shader.ts,
+  src/app/kintsugi-plate-glaze-uv.test.ts,
+  src/app/kintsugi-mug-handle-triplanar.test.ts,
+  docs/toolcraft/agent-worklog.md.
+- Verification: vitest plate/mug/handle/vase/bowl freeze suites passed (16).
+  Browser on :3002: vase speckled/marble toggles no longer wallpaper at 4
+  wraps; mug speckled body density stable across glaze switches; soft handle
+  blend + stripRepeat-matched triplanar scale applied.
+- Skipped checks: Full `verify:perf`. Post-first-working non-performance edit;
+  UV/shader density only.
+- Risks / follow-ups: Fillet can still show a faint orientation break where
+  cylindrical body UV meets triplanar; clay vase pour offset is restored to
+  0.601 (HEAD freeze) and may show the prior belly pour edge.
+
+### Iteration - Fix mug handle glaze stretch (tube unwrap)
+
+- Request: Speckled, marble, and terrazzo still stretch on the mug handle
+  while the body looks correct; project the handle without stretching.
+- Task type: Renderer visual mismatch (Tier 3). Mug handle UV only.
+- User-visible result: Mug strap/fillet verts use a medial tube chart
+  (U around the handle, V along the C-curve) written into strip and copied
+  onto uv1 so cylindricalStrip materials sample it. Body wall/floor charts
+  unchanged.
+- Source/reference checked: User screenshots circling handle stretch on
+  speckled/marble/terrazzo. Prior sagittal (z,y) chart measured worse
+  anisotropy (~2.8 mean / 146 max) than cylindrical uv1 (~1.9); tube chart
+  acceptance mean anisotropy < 1.45 on handle-marked tris.
+- Docs/contracts read: docs/toolcraft/workflow.md,
+  docs/toolcraft/decision-contract.md,
+  docs/toolcraft/core/runtime-boundary.md,
+  docs/toolcraft/core/performance.md,
+  docs/toolcraft/renderer-technique.md,
+  .claude/skills/systematic-debugging/SKILL.md,
+  threejs fundamentals/materials/textures/shaders skills.
+- Contract rules applied: renderer-technique-inventory,
+  acceptance-product-observable, workflow-required.
+- Decision: (1) Root cause: mug cylindricalStrip samples uv1, so sagittal
+  strip UVs never reached the shader. (2) Tube chart still left visible
+  strap stretch. (3) Mug-only `aGlazeHandle` mask (off-profile OR cage
+  heuristic x≥0.34, ρ≥0.46) routes handle fragments through object-space
+  triplanar at body texel density; skip tangent normal maps on handle so
+  collapsed uv1 TBNs cannot re-streak. Body wall/floor charts unchanged.
+- Alternatives rejected: Sagittal projection (worse anisotropy). Tube-only
+  unwrap (still stretched on live strap). Whole-mug triplanar (would fight
+  disc/cylindrical preset identity).
+- State/output mapping: No new controls. vessel.form=mug + existing glaze
+  presets; handle mask baked at fracture rebuild; triplanar scale from
+  glazeUPerRadian/unwrapMaxRadius.
+- Files changed: src/app/kintsugi/handle-glaze-uv.ts (new),
+  src/app/kintsugi/glaze-disc-uv.ts, src/app/kintsugi/glaze-island-shader.ts,
+  src/app/kintsugi/scene.ts, src/app/kintsugi-mug-handle-uv.test.ts,
+  src/app/kintsugi-mug-handle-triplanar.test.ts,
+  src/app/kintsugi-plate-glaze-uv.test.ts, docs/toolcraft/agent-worklog.md.
+- Verification: handle-mask + plate/mug/bowl freeze vitests passed. Browser
+  debug tint confirmed handle fragments hit the new path (solid red strap).
+  Live speckled/marble/terrazzo visual pass still being confirmed after
+  triplanar scale/normal tweak.
+- Skipped checks: Full `verify:quick` / `verify:perf`. Post-first-working
+  mug-handle UV only; renderer workload unchanged.
+- Risks / follow-ups: Handle/body feature-size match may need a scale nudge;
+  wall weld may still show a thin join.
+
+### Iteration - Fix mug glaze projection stretch on all materials
+
+- Request: All mug glazes share one bad projection and stretch in the same
+  wall locations; choose a better projection per material, mug-only.
+- Task type: Renderer visual mismatch (Tier 3). Mug glaze UV only.
+- User-visible result: Mug walls no longer show polar-disc vertical smear.
+  Disc glazes (marble/speckled/terrazzo) keep a polar floor and a conformal
+  cylindrical wall strip; glazed ceramic keeps level pour bands on uv1.
+  Handle verts off the lathe use a sagittal (z, y) strip instead of collapsing
+  onto the wall meridian.
+- Source/reference checked: User screenshots with red arrows on outer walls
+  (marble, speckled, glazed, terrazzo). Live CDP: wall island 100% strip,
+  uvRadius 0.449, wall uv1 density ratio ≈ 1.015.
+- Docs/contracts read: docs/toolcraft/workflow.md,
+  docs/toolcraft/decision-contract.md,
+  docs/toolcraft/core/runtime-boundary.md,
+  docs/toolcraft/core/performance.md,
+  docs/toolcraft/renderer-technique.md,
+  .claude/skills/systematic-debugging/SKILL.md,
+  threejs fundamentals/materials/textures/shaders skills.
+- Contract rules applied: renderer-technique-inventory,
+  acceptance-product-observable, workflow-required.
+- Decision: (1) Cylinder island outer join uses `outerJoinS`, not
+  `outerLipJoin` (mug rim crest made outerLipJoinS=1 and locked outer walls
+  on the polar disc). (2) Mug `metrics.uvRadius` stays on the body radius
+  while `maxRadius` keeps handle framing padding. (3) Mug always sets
+  `cylindricalStrip` so walls sample conformal uv1; disc materials get a
+  whole-number wrap stripRepeat. (4) Off-profile handle samples use sagittal
+  strip UVs.
+- Alternatives rejected: Triplanar for the whole mug (would fight per-preset
+  disc vs cylindrical identity). Changing vase disc strips (shipped arc-length
+  strip stays). Padding maxRadius into UV scale (caused tall wall texels).
+- State/output mapping: No new controls. Existing glaze presets + vessel.form
+  mug drive island flags, uvRadius, and strip transforms in scene/glaze-disc-uv.
+- Files changed: src/app/kintsugi/glaze-disc-uv.ts,
+  src/app/kintsugi/glaze-library.ts, src/app/kintsugi/vessel-profile.ts,
+  src/app/kintsugi/vessel-lathe.ts, src/app/kintsugi/scene.ts,
+  src/app/kintsugi-plate-glaze-uv.test.ts, src/app/kintsugi-mug-profile.test.ts,
+  docs/toolcraft/agent-worklog.md.
+- Verification: `npx vitest run src/app/kintsugi-plate-glaze-uv.test.ts
+  src/app/kintsugi-mug-profile.test.ts src/app/kintsugi-bowl-gold-freeze.test.ts`
+  passed. Browser http://127.0.0.1:3002/: Mug + marble/speckled; CDP confirmed
+  cylindricalStrip, uvRadius, isotropic wall uv1 density.
+- Skipped checks: Full `verify:quick` / `verify:perf`. Post-first-working
+  mug-only UV fix; renderer workload unchanged.
+- Risks / follow-ups: Handle sagittal chart is a compromise (no tube
+  centerline unwrap). Foot/rim island join can still show a thin transition.
+
+### Iteration - Weld the mug handle into one Blender shell
+
+- Request: The handle is not seamlessly integrated into the body. Geometry
+  should be smooth with no interruption to the material or mesh. Blender MCP
+  is open on the mug file.
+- Task type: Renderer visual mismatch (Tier 3). Mug glaze source only. Bowl
+  gold path untouched.
+- User-visible result: Mug body and handle are one continuous Blender mesh.
+  Filleted roots shade and texture with the wall; there is no second handle
+  overlay or polygon-offset flicker at the junctions.
+- Source/reference checked: Live Blender object "Mug" — 0 boundary edges,
+  manifold, Subsurf level 2. Evaluated mesh 16160 verts / 32320 tris. Handle
+  flood region shares 60 verts on two wall loops. Side and three-quarter
+  Blender views vs app.
+- Reference inputs: User app screenshot with circled junction errors, user
+  Blender reference with circled seamless fillets, live Blender Mug.
+- Docs/contracts read: docs/toolcraft/workflow.md,
+  docs/toolcraft/decision-contract.md,
+  docs/toolcraft/core/runtime-boundary.md,
+  docs/toolcraft/renderer-technique.md,
+  docs/toolcraft/core/performance.md,
+  .claude/skills/systematic-debugging/SKILL.md,
+  .claude/skills/writing-plans/SKILL.md.
+- Contract rules applied: reference-clone-source-of-truth,
+  renderer-technique-inventory, acceptance-product-observable,
+  workflow-required.
+- Decision: For `vessel.form = mug`, skip revolved glaze skins and rim strip.
+  Emit glaze from the baked full evaluated Blender Mug (`mug-full-bake.json`)
+  partitioned by Voronoi ownership. Keep parametric bisque walls and gold
+  seam paths. Remove the separate handle mesh from the scene.
+- Alternatives rejected: Punching holes in the lathe wall and welding a
+  handle-only bake (still read as a bolted strap; seating flattened the
+  fillet). Keeping a second overlay with polygonOffset (material and
+  normals never continuous).
+- State/output mapping: No control change. Mug fracture still samples the
+  lathe profile for strikes, cracks, and gold; only the glaze triangle soup
+  is the Blender shell.
+- Files changed: src/app/kintsugi/handle-mesh.ts,
+  src/app/kintsugi/mug-full-bake.json, src/app/kintsugi/fracture.ts,
+  src/app/kintsugi/scene.ts, src/app/kintsugi-mug-profile.test.ts,
+  docs/toolcraft/agent-worklog.md. Removed src/app/kintsugi/mug-handle-bake.json.
+- Verification: `npx vitest run src/app/kintsugi-mug-profile.test.ts
+  src/app/kintsugi-bowl-gold-freeze.test.ts` passed. Browser
+  http://127.0.0.1:3002/: Form Mug, live shard glaze vertex count 96960
+  (= 32320 tris × 3), fillet verts proud of the wall at both roots, apex
+  maxX ≈ 0.701 matching Blender.
+- Skipped checks: Full `verify:quick` / `verify:perf`. Post-first-working
+  geometry source change; fracture workload pattern unchanged for non-mug
+  vessels. Pre-existing line-budget blockers remain.
+- Risks: Struck mug glaze does not retreat with the parametric crack channel,
+  so gold can sit under unretracted Blender skin until a mesh-space retreat
+  is added. Full-shell bake is ~960 KB.
+
+### Iteration - Match the Blender mug handle
+
+- Request: The handle does not look like the Blender mug, is not seamless
+  with the body, and has a cut through the grip. Follow the Blender
+  model and geometry as closely as possible.
+- Task type: Renderer visual mismatch (Tier 3). Handle mesh only. Bowl
+  gold path untouched.
+- User-visible result: The mug handle is the subdivided Blender strap.
+  It is a solid rounded loop, the grip has no slot, and both roots
+  carry the Blender fillet into the wall.
+- Source/reference checked: Live Blender object "Mug", cage plus
+  Catmull-Clark viewport level 2. Front, side, and three-quarter
+  views. The evaluated handle faces were baked, not a new tube.
+- Reference inputs: User close-up of the slotted handle, user Blender
+  front and side screenshots, live Blender Mug.
+- Docs/contracts read: docs/toolcraft/workflow.md,
+  docs/toolcraft/decision-contract.md,
+  docs/toolcraft/core/runtime-boundary.md,
+  docs/toolcraft/core/performance.md,
+  docs/toolcraft/renderer-technique.md,
+  docs/toolcraft/component-rules.md,
+  docs/toolcraft/acceptance-testing.md,
+  .cursor/skills/lathe-ring-budget/SKILL.md,
+  .claude/skills/systematic-debugging/SKILL.md.
+- Contract rules applied: renderer-technique-inventory,
+  reference-clone-source-of-truth, acceptance-product-observable,
+  workflow-required. Canvas stays product geometry only.
+- Decision: Replace the hollow bezier tube with the evaluated Blender
+  handle (799 verts, two weld loops on the wall). Same foot offset as
+  the mug knots, so the fillet meets the revolved section. Glaze UVs
+  use the wall unwrap. A depth bias keeps the coincident root from
+  flickering.
+- Alternatives rejected: Keeping the swept tube and only retuning its
+  radius. Scaling every handle vertex onto the wall, which wrinkled
+  the fillet into spikes. Replacing the whole mug mesh, which would
+  fork the fracture sampler.
+- State/output mapping: No control change. `vessel.form = mug` still
+  builds the body through `buildFracture`. The handle mesh is attached
+  beside those shards.
+- Files changed: src/app/kintsugi/handle-mesh.ts,
+  src/app/kintsugi/mug-handle-bake.json,
+  src/app/kintsugi/vessel-lathe.ts,
+  src/app/kintsugi/vessel-profile.ts,
+  src/app/kintsugi/scene.ts,
+  src/app/kintsugi-mug-profile.test.ts,
+  docs/toolcraft/agent-worklog.md.
+- Verification: `npx vitest run src/app/kintsugi-mug-profile.test.ts
+  src/app/kintsugi-bowl-gold-freeze.test.ts
+  src/app/kintsugi-vessel-form.test.ts` passed. Browser at
+  http://127.0.0.1:3002/: Form Mug, Speckled glaze, three-quarter and
+  Y 70° side view. The grip is closed and both roots meet the wall.
+- Skipped checks: Full `verify:quick` and `verify:perf`. Post-first-working
+  geometry fix. The handle is 1540 triangles and does not change the
+  fracture workload. `verify:quick` is still blocked by pre-existing
+  line budgets in fracture.ts, scene.ts, and seams.ts.
+- Risks: The handle is a second surface laid on the revolved wall, so
+  a very close view can still catch a shading line at the weld. It is
+  not one watertight solid with the body.
+
+### Iteration - Smooth the mug silhouette
+
+- Request: Smooth every transition on the mug vessel so the foot, well,
+  wall, and lip match the open Blender mug. Leave the gold seams alone.
+- Task type: Renderer/canvas geometry (Tier 3). Visual mismatch. Bowl gold
+  path untouched.
+- User-visible result: The mug sits on a rounded foot with a recessed
+  underside, the wall flares in one curve, and the lip rolls over. The
+  handle stays a whole C-tube on that wall.
+- Source/reference checked: Live Blender object "Mug" (subsurf viewport 2).
+  The evaluated half-section opposite the handle is the new `mugOuter` /
+  `mugInner`. The old knots were six straight spans and the mesh used the
+  even 72-ring cutter map.
+- Reference inputs: Live Blender mug, front and side views.
+- Docs/contracts read: docs/toolcraft/workflow.md,
+  docs/toolcraft/decision-contract.md,
+  docs/toolcraft/core/runtime-boundary.md,
+  docs/toolcraft/core/performance.md,
+  docs/toolcraft/renderer-technique.md,
+  docs/toolcraft/component-rules.md,
+  docs/toolcraft/acceptance-testing.md,
+  .cursor/skills/lathe-ring-budget/SKILL.md,
+  .cursor/rules/kintsugi-shared-crack-engine.mdc.
+- Contract rules applied: renderer-technique-inventory,
+  reference-clone-source-of-truth, acceptance-product-observable,
+  workflow-required. Canvas stays product geometry only.
+- Decision: Replace the mug knots with the subdivided section. Add
+  `createMugMeridian` at 96 rings, with a floor on the recess and the wall
+  and a wide boost through the foot fillet and the rise into the wall.
+  Turn the handmade wobble off so the section stays the Blender lathe.
+  Seat the handle on the new wall at the Blender tube heights.
+- Alternatives rejected: Reusing the vase meridian windows. Routing the
+  mug through the plate disc warp. Editing `fracture.ts`, `seams.ts`, or
+  `goldMaterial`. Raising the shared rim-strip default.
+- State/output mapping: No control change. `vessel.form = mug` builds the
+  body from `gridMeridian(j / gridSegments)` inside `buildFracture`.
+- Files changed: src/app/kintsugi/vessel-lathe-knots.ts,
+  src/app/kintsugi/vessel-meridian.ts,
+  src/app/kintsugi/vessel-lathe.ts,
+  src/app/kintsugi/vessel-grid.ts,
+  src/app/kintsugi/vessel-profile.ts,
+  src/app/kintsugi-mug-profile.test.ts,
+  src/app/kintsugi-plate-profile.test.ts,
+  .cursor/skills/lathe-ring-budget/SKILL.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: `npx vitest run src/app/kintsugi-mug-profile.test.ts
+  src/app/kintsugi-bowl-gold-freeze.test.ts
+  src/app/kintsugi-plate-profile.test.ts
+  src/app/kintsugi-vase-profile.test.ts
+  src/app/kintsugi-bowl-profile.test.ts
+  src/app/kintsugi-vessel-form.test.ts` passed. Browser at
+  http://127.0.0.1:3002/: Form → Mug, front view, underside at X −75°,
+  and three-quarter at X −40°. Orientation was reset to 0.
+- Skipped checks: Full `verify:quick` and `verify:perf`. This is a
+  post-first-working ring-map change. The mug fracture rebuild stayed
+  inside the vase ring budget. `verify:quick` is still blocked by
+  pre-existing line budgets in fracture.ts, scene.ts, and seams.ts.
+- Risks: The mouth is still the two-chord rim strip between the outer
+  crest and the inner lip. A very close view can show that short cap.
+  Gold seams on the mug were not part of this pass.
+
+### Iteration - Vase glaze wraps and a single pour
+
+- Request: The glazed-ceramic dark band was showing twice on the vase.
+  Try marble at 3 wraps and speckled ceramic at 4 wraps, because speckled
+  still looked stretched. Keep the change on the vase only.
+- Task type: Renderer visual mismatch (Tier 3). UV constants, no geometry.
+- User-visible result: Glazed ceramic shows the pour once, across the belly.
+  Marble repeats 3 times around the vase. Speckled ceramic repeats 4 times,
+  so the grain is smaller on the wall. Bowl, plate, and mug tiling are
+  unchanged. Terrazzo stays at 3 vase wraps.
+- Source/reference checked: User screenshot with two circled bands.
+  `Poliigon_CeramicPotteryGlazed_10828_BaseColor.jpg` has one dark row at
+  texture v ≈ 0.194 and a lighter edge near v ≈ 0.56. The old vase offset
+  0.601 put 0.194 on the lower wall and 0.56 on the shoulder.
+- Docs/contracts read: docs/toolcraft/workflow.md,
+  docs/toolcraft/decision-contract.md,
+  docs/toolcraft/core/runtime-boundary.md,
+  docs/toolcraft/renderer-technique.md,
+  docs/toolcraft/component-rules.md, systematic-debugging skill.
+- Contract rules applied: renderer-technique-inventory,
+  acceptance-product-observable, workflow-required.
+- Decision: Keep glazed ceramic at 1 circumferential wrap
+  (`formTiling.vase` 0.2083) so the seam still closes. Move
+  `formUnwrapOffset.vase` from 0.601 to 0.4947 so texture v 0.194 lands on
+  the belly and the lip stays below 0.50. Marble vase `formTiling` 0.5 →
+  0.75 (3 wraps). Speckled vase `formTiling` 0.75 → 1 (4 wraps).
+- Alternatives rejected: Dropping below 1 wrap (opens the back seam).
+  Scaling V independently of U (stretches the pour into a wide stain).
+  Changing bowl, plate, or mug tiling.
+- State/output mapping: Glaze picker id selects the preset. `formTiling` and
+  `formUnwrapOffset` for `vase` feed `glazeUvTransform` strip repeat and
+  offset. Other forms keep their own preset fields.
+- Files changed: src/app/kintsugi/glaze-library.ts,
+  src/app/kintsugi-plate-glaze-uv.test.ts, docs/toolcraft/agent-worklog.md.
+- Verification: `npx vitest run src/app/kintsugi-plate-glaze-uv.test.ts`
+  passed. Browser on http://127.0.0.1:3002 with the vase selected: glazed
+  pour is a single band at the belly; marble veins read at 3 wraps; speckled
+  grain is finer than the previous 3-wrap setting. Restored the Glazed swatch.
+  `npm run verify:quick` still fails in `ai:check` on pre-existing line
+  budgets in fracture.ts, scene.ts, seams.ts, and two profile tests. This
+  pass did not touch those files.
+- Skipped checks: `npm run verify:perf`. This pass only changes vase UV
+  repeat and offset. Shader workload, mesh density, and export size are
+  unchanged. Prior performance receipt still applies.
+- Risks: The shoulder still catches the key light as a soft highlight. That
+  line is lighting on the curve; marble does not show it as a second pour.
+
+### Iteration - Smooth the vase foot, neck, and lip
+
+- Request: Smooth every transition on the vase, and clean up the bottom so
+  it matches the open Blender model.
+- Task type: Renderer/canvas geometry (Tier 3). Visual mismatch. Bowl gold
+  path untouched.
+- User-visible result: The vase sits on a rounded foot rim with the recessed
+  underside behind it. The shoulder, neck, and lip read as continuous curves.
+- Source/reference checked: Live Blender object "Vase" (subsurf viewport 2 /
+  render 3). The evaluated meridian matches the existing knots: foot contact
+  at y 0 around radius 0.54, recess floor at y 0.026, lip crest at the same
+  radii as `vaseOuter`. The mesh was sampling a different map.
+- Reference inputs: User screenshots marking the faceted neck and lip, the
+  sharp foot profile, the flat underside, and the Blender rim, recessed
+  well, and profile.
+- Docs/contracts read: docs/toolcraft/workflow.md,
+  docs/toolcraft/decision-contract.md,
+  docs/toolcraft/core/runtime-boundary.md,
+  docs/toolcraft/renderer-technique.md,
+  docs/toolcraft/component-rules.md,
+  docs/toolcraft/acceptance-testing.md,
+  docs/toolcraft/performance.md, systematic-debugging skill,
+  lathe-ring-budget skill.
+- Contract rules applied: renderer-technique-inventory,
+  reference-clone-source-of-truth, acceptance-product-observable,
+  workflow-required. Canvas stays product geometry only.
+- Decision: Leave the knots. They already are the Blender silhouette. The
+  fracture mesh was still on the bowl `warpMeridian` (72 even rings), so one
+  chord jumped the foot valley and the base never reached y 0. The vase now
+  copies `createTurnMeridian` onto `gridMeridian` at 96 rings, the same way
+  the plate publishes its own map. Ring weights take the strongest feature
+  with `Math.max` (foot fillet, recess roll, shoulder, neck, lip) plus a
+  floor on the belly. A pin is applied only when a ring is already next to
+  that feature; a distant pin was flattening the lip crest.
+- Alternatives rejected: Rewriting the silhouette knots. Raising
+  `rimStripSteps` on the vase (the bowl profile test keeps the vase mouth
+  on the shared two-chord lip). Sending the vase through the plate disc
+  warp. Changing shared `pinWarp`, which the plate depends on.
+- State/output mapping: No control change. `vessel.form = vase` builds the
+  body from `gridMeridian(j / gridSegments)` inside `buildFracture`.
+- Files changed: src/app/kintsugi/vessel-meridian.ts,
+  src/app/kintsugi/vessel-lathe.ts,
+  src/app/kintsugi-vase-profile.test.ts,
+  docs/toolcraft/agent-worklog.md.
+- Verification: `npx vitest run src/app/kintsugi-vase-profile.test.ts
+  src/app/kintsugi-plate-profile.test.ts
+  src/app/kintsugi-bowl-profile.test.ts
+  src/app/kintsugi-bowl-gold-freeze.test.ts
+  src/app/kintsugi-vessel-form.test.ts
+  src/app/kintsugi-performance-product.test.ts
+  src/app/kintsugi-vase-camera.test.ts` passed (53). Browser at
+  http://127.0.0.1:3002/: Form → Vase, front view and X −55°, shows the
+  rounded foot ring and a continuous neck. Orientation was left at X −55°.
+- Skipped checks: Full `verify:quick` and `verify:perf`. This is a
+  post-first-working ring-map change. The vase fracture rebuild stayed
+  inside the existing product performance budget.
+- Risks: The tightest foot-fillet chord is about 15 degrees, which is the
+  Blender fillet at this ring count. A very close silhouette can still show
+  a small flat there. The mouth thickness stays two chords.
+
+### Iteration - Round the bowl rim tips
+
+- Request: Use the lathe ring budget on the bowl rim and smooth the
+  pointed tips in the side silhouette. Leave the gold seams alone.
+- Task type: Renderer/canvas geometry (Tier 3).
+- User-visible result: The bowl lip rolls over the wall. The side
+  silhouette tips are rounded. Plate, vase, and mug lips are unchanged.
+  Gold still reaches the pole as a wall bead.
+- Source/reference checked: The analytic Hermite `rimCurve` in
+  `vessel-profile.ts`, sampled at theta 0. Two chords turn 0.90 rad at
+  the crest and meet the wall at about 1.35 rad. The body meridian
+  above s = 0.9 turns only 1.1 deg, so the point is the lip strip.
+  Thirty-two chords keep every lip turn under 0.24 rad.
+- Reference inputs: User side view with arrows on both rim tips, and
+  the lathe-ring-budget skill.
+- Docs/contracts read: AGENTS.md, docs/toolcraft/workflow.md,
+  docs/toolcraft/decision-contract.md,
+  docs/toolcraft/core/runtime-boundary.md,
+  docs/toolcraft/renderer-technique.md,
+  docs/toolcraft/component-rules.md,
+  .cursor/rules/kintsugi-shared-crack-engine.mdc,
+  .cursor/skills/lathe-ring-budget/SKILL.md.
+- Contract rules applied: renderer-technique-inventory,
+  acceptance-product-observable, workflow-required.
+- Decision: Set `rimStripSteps` to 32 on the bowl surfaces only. The
+  cutter reads that for the lip strip and the rim cut wall. The bowl
+  keeps `warpMeridian` and does not get `gridMeridian`.
+- Alternatives rejected: Routing the bowl through the plate meridian
+  (moves bowl gold and the foot packing). Raising the shared two-chord
+  default (retessellates the plate, vase, and mug lips). Editing
+  `rimCurve` or the gold sampler in `seams.ts` (the curve and the gold
+  were already smooth).
+- State/output mapping: No control change. `vessel.form = bowl` builds
+  the lip from `rimStripSteps`. Other forms omit it and keep two chords.
+- Files changed: src/app/kintsugi/vessel-profile.ts,
+  src/app/kintsugi/fracture.ts,
+  src/app/kintsugi-bowl-profile.test.ts,
+  .cursor/skills/lathe-ring-budget/SKILL.md,
+  docs/toolcraft/agent-worklog.md.
+- Verification: `npx vitest run src/app/kintsugi-bowl-profile.test.ts
+  src/app/kintsugi-bowl-gold-freeze.test.ts
+  src/app/kintsugi-plate-profile.test.ts
+  src/app/kintsugi-vase-profile.test.ts
+  src/app/kintsugi-vessel-form.test.ts` passed (21). Browser at
+  http://127.0.0.1:3002/ after reload: side elevation and a close-up of
+  one tip show a rolled lip. Camera was returned to the three-quarter
+  view.
+- Skipped checks: Full `verify:quick` and `verify:perf`. This is a
+  post-first-working lip-density change. Seam vertex count is
+  unchanged, and the plate and vase profile tests still pass.
+- Risks: The outer roll is the tight part of the Hermite, so a very
+  close silhouette can still show a small facet. Thirty-two chords are
+  under the 0.24 rad bar used for the plate lip.
 
 ### Iteration - Put the plate foot and well back on the mesh
 

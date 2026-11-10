@@ -1,3 +1,4 @@
+import { appendMugShellGlaze } from "./handle-mesh";
 import { createSeamWidthModel, seamHalfWidthAt } from "./seam-width";
 import type { SeamWidthModel } from "./seam-width";
 import type { Point3, SurfaceSample, VesselSurfaces } from "./vessel-profile";
@@ -646,6 +647,12 @@ export function buildFracture(
   const T = fractureThetaSegments;
   const S = surfaces.gridSegments ?? fractureSSegments;
   const meridian = surfaces.gridMeridian ?? warpMeridian;
+  // Lip quads. The default is the original two chords; a vessel that sets
+  // rimStripSteps spends those rings on the Hermite roll only. The cut wall
+  // uses the same samples when the vessel sets them, and otherwise keeps its
+  // four steps.
+  const rimStripSteps = Math.max(1, surfaces.rimStripSteps ?? 2);
+  const rimWallSteps = Math.max(1, surfaces.rimStripSteps ?? 4);
   const dTheta = (Math.PI * 2) / T;
   const seamHalfGap = settings.gapHalf ?? defaultSeamHalfGap;
 
@@ -1275,9 +1282,9 @@ export function buildFracture(
   const emitRimStrip = (owner: number, thetaA: number, thetaB: number): void => {
     const builder = builderFor(owner);
 
-    for (let step = 0; step < 2; step += 1) {
-      const t0 = step / 2;
-      const t1 = (step + 1) / 2;
+    for (let step = 0; step < rimStripSteps; step += 1) {
+      const t0 = step / rimStripSteps;
+      const t1 = (step + 1) / rimStripSteps;
       const r00 = surfaces.rimAt(thetaA, t0);
       const r10 = surfaces.rimAt(thetaB, t0);
       const r11 = surfaces.rimAt(thetaB, t1);
@@ -1300,7 +1307,7 @@ export function buildFracture(
     const innerTop = surfaces.innerAt(thetaStar, 1);
     const tx = -Math.sin(thetaStar);
     const tz = Math.cos(thetaStar);
-    const steps = 4;
+    const steps = rimWallSteps;
 
     const emit = (cellId: number, sign: 1 | -1): void => {
       const builder = builderFor(cellId);
@@ -1500,7 +1507,8 @@ export function buildFracture(
       }
 
       for (const [a, b] of spans) {
-        if (b - a > 1e-4) {
+        // Mug glaze is the Blender shell, which already includes the lip.
+        if (b - a > 1e-4 && surfaces.handle !== true) {
           emitRimStrip(piece.owner, a, b);
         }
       }
@@ -2409,61 +2417,98 @@ export function buildFracture(
     return rp ? { ...fallback, x: rp.ix, y: rp.iy, z: rp.iz } : fallback;
   };
 
-  // Flush the queued skin polygons with consistent boundary retreat.
-  for (const { owner, polygon } of pendingPolygons) {
-    const builder = builderFor(owner);
-    const outer = polygon.map((point) => {
-      const p = paramOf(point);
+  // Flush the queued skin polygons with consistent boundary retreat. Mug glaze
+  // comes from the Blender shell instead so the handle stays welded into the
+  // body; other vessels keep the revolved skins here.
+  if (surfaces.handle !== true) {
+    for (const { owner, polygon } of pendingPolygons) {
+      const builder = builderFor(owner);
+      const outer = polygon.map((point) => {
+        const p = paramOf(point);
 
-      return surfaces.outerAt(p.theta, p.s);
-    });
-    const inner = polygon.map((point) => {
-      const p = paramOf(point);
+        return surfaces.outerAt(p.theta, p.s);
+      });
+      const inner = polygon.map((point) => {
+        const p = paramOf(point);
 
-      return surfaces.innerAt(p.theta, p.s);
-    });
+        return surfaces.innerAt(p.theta, p.s);
+      });
 
-    polygon.forEach((point, index) => {
-      const keyed = point as KeyedPoint;
+      polygon.forEach((point, index) => {
+        const keyed = point as KeyedPoint;
 
-      if ("boundary" in point && point.boundary) {
-        // Read the shared, Taubin-smoothed retreated position (same one the wall
-        // uses) so the skin edge is smooth and watertight with the crack wall.
-        outer[index] = retreatedOuter(owner, keyed, outer[index]);
-        inner[index] = retreatedInner(owner, keyed, inner[index]);
+        if ("boundary" in point && point.boundary) {
+          // Read the shared, Taubin-smoothed retreated position (same one the wall
+          // uses) so the skin edge is smooth and watertight with the crack wall.
+          outer[index] = retreatedOuter(owner, keyed, outer[index]);
+          inner[index] = retreatedInner(owner, keyed, inner[index]);
 
-        return;
+          return;
+        }
+
+        // Interior vertex: slide it along the eased retreat band so it can't jut
+        // past the retreated edge and staircase the silhouette. Zero for vertices
+        // deeper than the band.
+        const d = keyed.key === undefined
+          ? undefined
+          : interiorDisp.get(`${owner}|${keyed.key}`);
+
+        if (d) {
+          outer[index] = {
+            ...outer[index],
+            x: outer[index].x + d.dox,
+            y: outer[index].y + d.doy,
+            z: outer[index].z + d.doz,
+          };
+          inner[index] = {
+            ...inner[index],
+            x: inner[index].x + d.dix,
+            y: inner[index].y + d.diy,
+            z: inner[index].z + d.diz,
+          };
+        }
+      });
+
+      for (let index = 1; index < polygon.length - 1; index += 1) {
+        pushOrientedTriangle(
+          builder.glazePositions,
+          builder.glazeNormals,
+          outer[0],
+          outer[index],
+          outer[index + 1],
+        );
+        pushOrientedTriangle(
+          builder.glazePositions,
+          builder.glazeNormals,
+          inner[0],
+          inner[index],
+          inner[index + 1],
+        );
       }
 
-      // Interior vertex: slide it along the eased retreat band so it can't jut
-      // past the retreated edge and staircase the silhouette. Zero for vertices
-      // deeper than the band.
-      const d = keyed.key === undefined
-        ? undefined
-        : interiorDisp.get(`${owner}|${keyed.key}`);
-
-      if (d) {
-        outer[index] = {
-          ...outer[index],
-          x: outer[index].x + d.dox,
-          y: outer[index].y + d.doy,
-          z: outer[index].z + d.doz,
-        };
-        inner[index] = {
-          ...inner[index],
-          x: inner[index].x + d.dix,
-          y: inner[index].y + d.diy,
-          z: inner[index].z + d.diz,
-        };
-      }
-    });
-
-    for (let index = 1; index < polygon.length - 1; index += 1) {
-      pushOrientedTriangle(builder.glazePositions, builder.glazeNormals, outer[0], outer[index], outer[index + 1]);
-      pushOrientedTriangle(builder.glazePositions, builder.glazeNormals, inner[0], inner[index], inner[index + 1]);
+      trackCentroid(builder, outer);
     }
+  } else {
+    const ownerAt = (theta: number, s: number): number => {
+      const twoPi = Math.PI * 2;
+      const wrapped = ((theta % twoPi) + twoPi) % twoPi;
+      const i = Math.round(wrapped / dTheta);
+      let bestJ = 0;
+      let bestDistance = Number.POSITIVE_INFINITY;
 
-    trackCentroid(builder, outer);
+      for (let j = 0; j <= S; j += 1) {
+        const distance = Math.abs(meridian(j / S) - s);
+
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          bestJ = j;
+        }
+      }
+
+      return owners[bestJ * T + normalizeI(i)];
+    };
+
+    appendMugShellGlaze(surfaces, ownerAt, builderFor, pushTriangle);
   }
 
   // Pass 2: emit both crack faces of every wall quad, shifted apart along the

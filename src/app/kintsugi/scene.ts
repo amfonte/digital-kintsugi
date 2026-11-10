@@ -32,8 +32,10 @@ import {
 } from "./glaze-disc-uv";
 import {
   attachGlazeIslandUvCompile,
+  glazeHandleAttribute,
   glazeIslandAttribute,
   glazeStripUvAttribute,
+  setGlazeHandleScale,
   setGlazeIslandUv,
   setGlazeStripUvTransform,
 } from "./glaze-island-shader";
@@ -43,9 +45,8 @@ import {
   orbitMaxDistance,
   orbitMinDistance,
 } from "./vessel-camera";
-import { tessellateHandleGeometry } from "./handle-mesh";
 import { defaultVesselPresetId } from "./vessel-library";
-import { createVesselSurfaces } from "./vessel-profile";
+import { createVesselSurfaces, vesselUvRadius } from "./vessel-profile";
 
 // Which way the vessel is currently moving. "pristine" is the load state: a
 // whole, unbroken, gold-free bowl, which is only ever left by striking it.
@@ -150,10 +151,16 @@ type GlazeUvTransform = {
   stripRepeat?: number;
 };
 
-function glazeUvTransform(
+// Exported so acceptance can assert the live mug uv1 stripRepeat path, not only
+// the unused arc-length discGlazeStripTurns chart.
+export function glazeUvTransform(
   preset: GlazePreset,
   formId: string = defaultVesselPresetId,
 ): GlazeUvTransform {
+  // Poured cylindrical glazes (bowl + plate) share the same uv1 wall chart so
+  // the dark pour band stays level. Plate is not forced onto the polar disc —
+  // that turns directional grain into a foot-center starburst. Marble/terrazzo
+  // /speckle still use the disc path below with a mirrored polar underside.
   if (preset.unwrap === "cylindrical") {
     // Snapped so the texture still makes a WHOLE number of repeats around the
     // circumference, which is what lets the two sides of the unwrap's branch cut
@@ -170,18 +177,16 @@ function glazeUvTransform(
     const step = glazeRingCutRadius > 0 ? glazeRingCutRatio : 1;
     const tiles = Math.max(step, step * Math.round((requested * glazeTilesAround) / step));
     const cylindrical = {
-      channel: 1 as const,
       offsetX: 0,
       offsetY: glazeUnwrapOffsetForForm(preset, formId),
       repeat: tiles / glazeTilesAround,
     };
 
-    if (!glazeIslandFlags(formId, preset).cylindricalStrip) {
-      return cylindrical;
-    }
-
-    // Tall radial forms keep the pour on uv1 and put a polar disc on the floors.
-    // Base tiling sizes that disc; form tiling still owns the wall wrap count.
+    // Never flip texture.channel to 1. Three bakes MAP_UV from channel only when
+    // the material recompiles; form toggles that only rewrite textures leave the
+    // previous MAP_UV stuck (bowl disc panels). Wall charts always ride uv1
+    // through strip uniforms + glazeCylindricalStrip. Tall radial forms also
+    // keep a polar disc on the floors for island mix (vase/mug poured path).
     const discRepeat = (preset.tiling ?? glazeDiscTilingScale) / glazeDiscTilingScale;
 
     return {
@@ -200,13 +205,46 @@ function glazeUvTransform(
   // resizes the pattern rather than sliding it. Tall radial walls use a lower
   // form tiling so the unique tile is not wallpapered 4–6 times around.
   const repeat = glazeTilingForForm(preset, formId) / glazeDiscScale;
-
-  return {
-    channel: 0,
+  const disc = {
+    channel: 0 as const,
     offsetX: 0.5 * (1 - repeat),
     offsetY: 0.5 * (1 - repeat),
     repeat,
   };
+
+  // Mug disc presets island-mix the conformal uv1 wall strip. Scale that strip
+  // with the same whole-number wrap snap the cylindrical channel uses, and keep
+  // the disc re-centering offset off it (uv1 is not polar).
+  if (formId === "mug" && glazeIslandFlags(formId, preset).cylindricalStrip) {
+    const requested = glazeTilingForForm(preset, formId) / glazeReferenceTiling;
+    const tiles = Math.max(1, Math.round(requested * glazeTilesAround));
+
+    return {
+      ...disc,
+      stripOffsetX: 0,
+      stripOffsetY: glazeUnwrapOffsetForForm(preset, formId),
+      stripRepeat: tiles / glazeTilesAround,
+    };
+  }
+
+  // Island disc forms must publish strip fields explicitly. Cylindrical wall
+  // strips (vase) must NOT inherit disc re-centering — that slides theta/v and
+  // was the vase/mug → plate break. Plate underside strips are still polar
+  // charts in the same 0.5-centered space as disc, so they NEED that same
+  // re-centering or the mirrored foot chart drifts toward the origin and the
+  // lip join becomes a lazy fade into a flat disc.
+  if (glazeIslandFlags(formId, preset).enabled) {
+    const polarStrip = formId === "plate";
+
+    return {
+      ...disc,
+      stripOffsetX: polarStrip ? disc.offsetX : 0,
+      stripOffsetY: polarStrip ? disc.offsetY : 0,
+      stripRepeat: repeat,
+    };
+  }
+
+  return disc;
 }
 
 const vesselCenterYFallback = 0.37;
@@ -317,7 +355,6 @@ export class KintsugiSceneManager {
   private unwrapMode: "bowl-arc" | "radial" = "bowl-arc";
   private radialGlazeDiscLookup: RadialGlazeDiscLookup | null = null;
   private appliedVesselPreset: string | null = null;
-  private handleMesh: THREE.Mesh | null = null;
   private readonly textures: KintsugiSurfaceTextures;
   private readonly vesselPivot: THREE.Group;
   private readonly glazeTextureLoader = new THREE.TextureLoader();
@@ -337,6 +374,9 @@ export class KintsugiSceneManager {
   private activeGlazeTextures: THREE.Texture[] = [];
   private activeGlazeTexturePreset: string | null = null;
   private appliedGlazePreset: string | null = null;
+  // Bumps on every glaze texture request so a slow prior load cannot apply
+  // after the user has already moved on to another swatch.
+  private glazeTextureLoadGeneration = 0;
 
   private animationFrame: number | null = null;
   private cssHeight = 0;
@@ -773,33 +813,37 @@ export class KintsugiSceneManager {
     this.surfaces = createVesselSurfaces(presetId);
     this.appliedVesselPreset = presetId;
     this.vesselCenterY = this.surfaces.metrics.centerY;
-    this.unwrapMaxRadius = Math.max(0.2, this.surfaces.metrics.maxRadius);
+    this.unwrapMaxRadius = vesselUvRadius(this.surfaces.metrics);
     this.unwrapMode = this.surfaces.metrics.unwrap;
     this.radialGlazeDiscLookup =
       this.unwrapMode === "radial"
         ? createRadialGlazeDiscLookup(this.surfaces, glazeDiscScale)
         : null;
-    const island = glazeIslandFlags(
-      presetId,
-      getGlazePreset(this.settings.glazePreset),
-    );
 
-    setGlazeIslandUv(this.glazeMaterial, island.enabled, island.cylindricalStrip);
     this.vesselPivot.position.set(0, this.vesselCenterY, 0);
     this.controls.target.set(0, this.vesselCenterY, 0);
     this.goldPivotY.value = this.vesselCenterY;
 
     this.resetVessel();
-    this.applyGlazeUvTransform(getGlazePreset(this.settings.glazePreset));
+    // Form change keeps the same glaze id, so applyGlazePreset would no-op on
+    // the next settings tick. Push island/strip/handle + texture channel for
+    // THIS form immediately or plate inherits mug/vase strip state.
+    const glaze = getGlazePreset(this.settings.glazePreset);
+
+    this.syncGlazeFormTransforms(glaze);
+    this.applyGlazeUvTransform(glaze);
     this.applyCameraViewportFit();
   }
 
   // Bowl/plate keep Mercator-of-radius (rho is monotonic there). The vase belly
   // is a radius maximum, so that law stalls v and mirrors the pour onto the
-  // lower wall. Height is the fallback; the bake prefers ∫ ds/r along the
-  // meridian so texels stay square on the neck and foot.
+  // lower wall. Mug walls use the same ∫ ds/r bake so disc glazes that read
+  // uv1 keep square speckles. Height is the fallback; the bake prefers
+  // ∫ ds/r along the meridian so texels stay square on the neck and foot.
   private cylindricalMeridianHeight(): number {
-    return this.appliedVesselPreset === "vase" ? this.surfaces.metrics.height : 0;
+    return this.appliedVesselPreset === "vase" || this.appliedVesselPreset === "mug"
+      ? this.surfaces.metrics.height
+      : 0;
   }
 
   // Analytic lights and exposure are plain scalars, so they update in place with
@@ -861,9 +905,9 @@ export class KintsugiSceneManager {
     material.clearcoatRoughness = preset.clearcoatRoughness;
     material.envMapIntensity = preset.envMapIntensity;
     material.normalScale.setScalar(preset.normalScale);
-    const island = glazeIslandFlags(this.appliedVesselPreset ?? defaultVesselPresetId, preset);
-
-    setGlazeIslandUv(material, island.enabled, island.cylindricalStrip);
+    // Always rewrite strip/cylindrical uniforms for this swatch before maps load
+    // so a previous preset's wrap count cannot linger across a toggle.
+    this.syncGlazeFormTransforms(preset);
 
     if (preset.textures) {
       this.loadGlazeTextures(preset);
@@ -875,9 +919,40 @@ export class KintsugiSceneManager {
     material.needsUpdate = true;
   }
 
+  // Island flags, strip repeat/offset, and handle density are form-dependent.
+  // Call on glaze switch AND vessel switch — same glaze id does not mean the
+  // live uniforms still match the visible form.
+  private syncGlazeFormTransforms(preset: GlazePreset): void {
+    const material = this.glazeMaterial;
+    const formId = this.appliedVesselPreset ?? defaultVesselPresetId;
+    const island = glazeIslandFlags(formId, preset);
+    const transform = glazeUvTransform(preset, formId);
+
+    setGlazeIslandUv(material, island.enabled, island.cylindricalStrip);
+    setGlazeStripUvTransform(
+      material,
+      {
+        x: transform.stripRepeat ?? transform.repeat,
+        y: transform.stripRepeat ?? transform.repeat,
+      },
+      {
+        // Strip charts are cylindrical, never polar. Disc re-centering offset
+        // must not leak onto walls when stripOffset* is absent.
+        x: transform.stripOffsetX ?? 0,
+        y: transform.stripOffsetY ?? 0,
+      },
+    );
+    setGlazeHandleScale(
+      material,
+      (glazeUPerRadian / Math.max(this.unwrapMaxRadius, 1e-6)) *
+        (transform.stripRepeat ?? transform.repeat),
+    );
+  }
+
   // Restore the built-in procedural detail maps and free any resident preset
   // textures (switching back to a solid/procedural glaze).
   private useProceduralGlazeMaps(): void {
+    this.glazeTextureLoadGeneration += 1;
     this.disposeActiveGlazeTextures();
     this.textures.glazeNormal.channel = 0;
     this.textures.glazeRoughness.channel = 0;
@@ -898,17 +973,67 @@ export class KintsugiSceneManager {
       return;
     }
 
-    this.disposeActiveGlazeTextures();
-    this.activeGlazeTexturePreset = preset.id;
-
+    // Keep previous maps bound until replacements have pixels. Disposing first
+    // left WebGL sampling freed memory (wood bleeding into marble) while the
+    // next preset's images were still downloading.
+    const previousTextures = this.activeGlazeTextures;
+    const loadGeneration = (this.glazeTextureLoadGeneration += 1);
+    const maps = preset.textures;
     const transform = glazeUvTransform(
       preset,
       this.appliedVesselPreset ?? defaultVesselPresetId,
     );
     const loaded: THREE.Texture[] = [];
+    let pending = 0;
+    let basecolorTexture: THREE.Texture | null = null;
+    let normalTexture: THREE.Texture = this.useSharedGlazeMap(
+      this.textures.glazeNormal,
+      transform,
+    );
+    let roughnessTexture: THREE.Texture = this.useSharedGlazeMap(
+      this.textures.glazeRoughness,
+      transform,
+    );
+
+    this.activeGlazeTexturePreset = preset.id;
+
+    const applyIfCurrent = (): void => {
+      if (loadGeneration !== this.glazeTextureLoadGeneration) {
+        for (const texture of loaded) {
+          texture.dispose();
+        }
+
+        return;
+      }
+
+      for (const texture of previousTextures) {
+        texture.dispose();
+      }
+
+      this.glazeMaterial.map = basecolorTexture;
+      this.glazeMaterial.normalMap = normalTexture;
+      // The clearcoat rides the preset's own normal. On a flat normal the coat is
+      // a perfectly even achromatic sheen laid over every texel of the basecolor,
+      // which is exactly the "washed out" look; following the relief instead means
+      // the sheen catches on the raised grain and leaves the hollows to show their
+      // colour, so the coat reads as wet glaze rather than as a white veil.
+      this.glazeMaterial.clearcoatNormalMap = normalTexture;
+      this.glazeMaterial.roughnessMap = roughnessTexture;
+      this.glazeMaterial.needsUpdate = true;
+      this.activeGlazeTextures = loaded;
+      this.applyGlazeUvTransform(preset);
+      this.needsRender = true;
+    };
+
     const load = (url: string, colorSpace: THREE.ColorSpace): THREE.Texture => {
+      pending += 1;
       const texture = this.glazeTextureLoader.load(url, () => {
+        pending -= 1;
         this.needsRender = true;
+
+        if (pending <= 0) {
+          applyIfCurrent();
+        }
       });
 
       texture.colorSpace = colorSpace;
@@ -925,29 +1050,21 @@ export class KintsugiSceneManager {
       return texture;
     };
 
-    const maps = preset.textures ?? {};
-    // The procedural fallbacks are shared across presets, so their channel has
-    // to be set every time rather than once: whichever preset last used them
-    // would otherwise leave them pointing at the wrong unwrap.
-    const normalTexture = maps.normal
-      ? load(maps.normal, THREE.NoColorSpace)
-      : this.useSharedGlazeMap(this.textures.glazeNormal, transform);
+    if (maps.basecolor) {
+      basecolorTexture = load(maps.basecolor, THREE.SRGBColorSpace);
+    }
 
-    this.glazeMaterial.map = maps.basecolor
-      ? load(maps.basecolor, THREE.SRGBColorSpace)
-      : null;
-    this.glazeMaterial.normalMap = normalTexture;
-    // The clearcoat rides the preset's own normal. On a flat normal the coat is
-    // a perfectly even achromatic sheen laid over every texel of the basecolor,
-    // which is exactly the "washed out" look; following the relief instead means
-    // the sheen catches on the raised grain and leaves the hollows to show their
-    // colour, so the coat reads as wet glaze rather than as a white veil.
-    this.glazeMaterial.clearcoatNormalMap = normalTexture;
-    this.glazeMaterial.roughnessMap = maps.roughness
-      ? load(maps.roughness, THREE.NoColorSpace)
-      : this.useSharedGlazeMap(this.textures.glazeRoughness, transform);
-    this.glazeMaterial.needsUpdate = true;
-    this.activeGlazeTextures = loaded;
+    if (maps.normal) {
+      normalTexture = load(maps.normal, THREE.NoColorSpace);
+    }
+
+    if (maps.roughness) {
+      roughnessTexture = load(maps.roughness, THREE.NoColorSpace);
+    }
+
+    if (pending === 0) {
+      applyIfCurrent();
+    }
   }
 
   private applyGlazeUvTransform(preset: GlazePreset): void {
@@ -973,9 +1090,17 @@ export class KintsugiSceneManager {
         y: transform.stripRepeat ?? transform.repeat,
       },
       {
-        x: transform.stripOffsetX ?? transform.offsetX,
-        y: transform.stripOffsetY ?? transform.offsetY,
+        x: transform.stripOffsetX ?? 0,
+        y: transform.stripOffsetY ?? 0,
       },
+    );
+    // Match handle triplanar to the LIVE wall density (uv1 * stripRepeat), not
+    // the baked 6-tile chart. Using full glazeUPerRadian alone made handle
+    // chips ~3× denser than a 2-wrap mug body and read as a hard ring.
+    setGlazeHandleScale(
+      this.glazeMaterial,
+      (glazeUPerRadian / Math.max(this.unwrapMaxRadius, 1e-6)) *
+        (transform.stripRepeat ?? transform.repeat),
     );
   }
 
@@ -1349,7 +1474,6 @@ export class KintsugiSceneManager {
     }
 
     this.shardEntries = [];
-    this.disposeHandleMesh();
 
     if (this.seamMesh) {
       this.vesselPivot.remove(this.seamMesh);
@@ -1360,31 +1484,6 @@ export class KintsugiSceneManager {
       this.seamGeometry.dispose();
       this.seamGeometry = null;
     }
-  }
-
-  private disposeHandleMesh(): void {
-    if (!this.handleMesh) {
-      return;
-    }
-
-    this.handleMesh.geometry.dispose();
-    this.vesselPivot.remove(this.handleMesh);
-    this.handleMesh = null;
-  }
-
-  private attachHandleMesh(): void {
-    const handle = this.surfaces.handle;
-
-    if (!handle) {
-      return;
-    }
-
-    const geometry = tessellateHandleGeometry(handle);
-    const mesh = new THREE.Mesh(geometry, this.glazeMaterial);
-
-    mesh.position.y = -this.vesselCenterY;
-    this.vesselPivot.add(mesh);
-    this.handleMesh = mesh;
   }
 
   private rebuildFracture(options?: { deferSeams?: boolean }): void {
@@ -1407,7 +1506,7 @@ export class KintsugiSceneManager {
     });
 
     const conformalFromRim =
-      this.appliedVesselPreset === "vase"
+      this.appliedVesselPreset === "vase" || this.appliedVesselPreset === "mug"
         ? this.radialGlazeDiscLookup?.conformalFromRim
         : undefined;
 
@@ -1423,28 +1522,32 @@ export class KintsugiSceneManager {
       const cylindricalUvs = new Float32Array(discUvs.length);
       const stripUvs = new Float32Array(discUvs.length);
       const glazeIsland = new Float32Array(positions.length / 3);
+      const glazeHandle = new Float32Array(positions.length / 3);
 
       positions.set(source.glazePositions, 0);
       positions.set(source.bisquePositions, source.glazePositions.length);
       normals.set(source.glazeNormals, 0);
       normals.set(source.bisqueNormals, source.glazeNormals.length);
-      if (this.radialGlazeDiscLookup) {
-        const glazeUnwrap = radialHybridUnwrapUvs(
-          source.glazePositions,
-          this.radialGlazeDiscLookup,
-        );
-        const bisqueUnwrap = radialHybridUnwrapUvs(
-          source.bisquePositions,
-          this.radialGlazeDiscLookup,
-        );
+      const glazeUnwrap = this.radialGlazeDiscLookup
+        ? radialHybridUnwrapUvs(source.glazePositions, this.radialGlazeDiscLookup)
+        : null;
+      const bisqueUnwrap = this.radialGlazeDiscLookup
+        ? radialHybridUnwrapUvs(source.bisquePositions, this.radialGlazeDiscLookup)
+        : null;
 
+      if (glazeUnwrap && bisqueUnwrap) {
         discUvs.set(glazeUnwrap.disc, 0);
         discUvs.set(bisqueUnwrap.disc, glazeVertexCount * 2);
         stripUvs.set(glazeUnwrap.strip, 0);
         stripUvs.set(bisqueUnwrap.strip, glazeVertexCount * 2);
         glazeIsland.set(glazeUnwrap.island, 0);
         glazeIsland.set(bisqueUnwrap.island, glazeVertexCount);
+        glazeHandle.set(glazeUnwrap.handle, 0);
+        glazeHandle.set(bisqueUnwrap.handle, glazeVertexCount);
       } else {
+        // Bowl (and any non-radial form): island program stays compiled, so the
+        // strip/island/handle attrs must exist. Zeros keep mixing off; strip
+        // mirrors disc so a stale enabled uniform cannot sample empty UVs.
         discUvs.set(
           discUnwrapUvs(source.glazePositions, this.unwrapMode, this.unwrapMaxRadius),
           0,
@@ -1453,6 +1556,9 @@ export class KintsugiSceneManager {
           discUnwrapUvs(source.bisquePositions, this.unwrapMode, this.unwrapMaxRadius),
           glazeVertexCount * 2,
         );
+        stripUvs.set(discUvs);
+        glazeIsland.fill(0);
+        glazeHandle.fill(0);
       }
       // Unwrapped per skin rather than over the joined buffer: the cylindrical
       // unwrap walks the soup three vertices at a time, so it has to start each
@@ -1478,20 +1584,47 @@ export class KintsugiSceneManager {
         glazeVertexCount * 2,
       );
 
+      // Mug cylindricalStrip samples uv1 for walls. Handle verts keep the tube
+      // chart from the hybrid strip so speckled/marble/terrazzo stop stretching
+      // on the strap. Must run after the cylindrical bake above.
+      if (glazeUnwrap && bisqueUnwrap && this.appliedVesselPreset === "mug") {
+        for (let vertex = 0; vertex < glazeUnwrap.handle.length; vertex += 1) {
+          if (glazeUnwrap.handle[vertex] > 0.5) {
+            const offset = vertex * 2;
+
+            cylindricalUvs[offset] = glazeUnwrap.strip[offset];
+            cylindricalUvs[offset + 1] = glazeUnwrap.strip[offset + 1];
+          }
+        }
+
+        for (let vertex = 0; vertex < bisqueUnwrap.handle.length; vertex += 1) {
+          if (bisqueUnwrap.handle[vertex] > 0.5) {
+            const offset = (glazeVertexCount + vertex) * 2;
+            const sourceOffset = vertex * 2;
+
+            cylindricalUvs[offset] = bisqueUnwrap.strip[sourceOffset];
+            cylindricalUvs[offset + 1] = bisqueUnwrap.strip[sourceOffset + 1];
+          }
+        }
+      }
+
       geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
       geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
       geometry.setAttribute("uv", new THREE.BufferAttribute(discUvs, 2));
       geometry.setAttribute("uv1", new THREE.BufferAttribute(cylindricalUvs, 2));
-      if (this.radialGlazeDiscLookup) {
-        geometry.setAttribute(
-          glazeStripUvAttribute,
-          new THREE.BufferAttribute(stripUvs, 2),
-        );
-        geometry.setAttribute(
-          glazeIslandAttribute,
-          new THREE.BufferAttribute(glazeIsland, 1),
-        );
-      }
+      // Island shader is always compiled; every form must ship these attrs.
+      geometry.setAttribute(
+        glazeStripUvAttribute,
+        new THREE.BufferAttribute(stripUvs, 2),
+      );
+      geometry.setAttribute(
+        glazeIslandAttribute,
+        new THREE.BufferAttribute(glazeIsland, 1),
+      );
+      geometry.setAttribute(
+        glazeHandleAttribute,
+        new THREE.BufferAttribute(glazeHandle, 1),
+      );
       geometry.addGroup(0, glazeVertexCount, 0);
       geometry.addGroup(glazeVertexCount, bisqueVertexCount, 1);
       geometry.computeBoundingBox();
@@ -1503,8 +1636,6 @@ export class KintsugiSceneManager {
       this.vesselPivot.add(mesh);
       this.shardEntries.push({ mesh, source });
     }
-
-    this.attachHandleMesh();
 
     if (options?.deferSeams) {
       // The stale seam mesh no longer matches these shards, but it is hidden
@@ -2146,7 +2277,7 @@ const glazePoleRadius = 0.03; // freeze the mapping inside this radius
 // unwrapped triangle-locally (below), so two triangles either side of atan2's
 // branch cut get u values a full revolution apart, and only a whole number of
 // repeats lets the texture still line up across that edge.
-const glazeTilesAround = 6;
+export const glazeTilesAround = 6;
 // The `tiling` that glazeTilesAround was chosen for: at 1.25 one tile spans
 // ~0.98 world units at the rim, which is the pottery-glaze swatch at roughly its
 // own scale. Cylindrical presets scale relative to this.

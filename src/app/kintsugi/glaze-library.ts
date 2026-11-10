@@ -271,12 +271,27 @@ export function glazeIslandFlags(
   preset: GlazePreset,
 ): { cylindricalStrip: boolean; enabled: boolean } {
   const radial = formId === "plate" || formId === "vase" || formId === "mug";
+  // Mug walls always read the conformal uv1 strip. Arc-length strips stay
+  // square only at the join radius; farther out they elongate speckles and
+  // veins vertically — the smear shared by every disc glaze on the mug body.
+  //
+  // Poured cylindrical glazes (bowl + plate) also ride uv1 through this strip
+  // uniform path so the dark pour band stays level. Flipping Three
+  // texture.channel between 0 and 1 changes MAP_UV only on material recompile;
+  // form toggles that skip needsUpdate leave the wrong UV set stuck. Keep
+  // channel 0 forever and gate uv1 through glazeCylindricalStrip instead.
   const cylindricalStrip =
-    preset.unwrap === "cylindrical" && (formId === "vase" || formId === "mug");
+    formId === "mug" || preset.unwrap === "cylindrical";
 
   return {
     cylindricalStrip,
-    enabled: radial && (preset.unwrap !== "cylindrical" || cylindricalStrip),
+    // Plate disc presets keep polar island (well + mirrored underside). Plate
+    // poured ceramic must NOT island-mix onto that polar chart — same full-body
+    // uv1 path as the bowl, or the underside reads as a grain starburst.
+    enabled:
+      formId === "plate"
+        ? preset.unwrap !== "cylindrical"
+        : radial && (preset.unwrap !== "cylindrical" || cylindricalStrip),
   };
 }
 

@@ -421,7 +421,8 @@ describe("kintsugi plate profile", () => {
 
     expect(meridian).toEqual(expect.any(Function));
     expect(bowl.metrics.meridianFromGrid).toBeUndefined();
-    expect(mug.metrics.meridianFromGrid).toBeUndefined();
+    expect(mug.metrics.meridianFromGrid).toEqual(expect.any(Function));
+    expect(mug.metrics.meridianFromGrid).not.toBe(meridian);
 
     if (!meridian) {
       throw new Error("plate meridianFromGrid missing");
