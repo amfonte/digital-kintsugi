@@ -119,28 +119,27 @@ export const glazePresets: readonly GlazePreset[] = [
     normalScale: 1.4,
     roughness: 1,
     specularIntensity: 0.58,
-    // 0.8333 snaps to 4 repeats around the bowl, one tile spanning ~1.50 world
-    // units at the rim (150% of the swatch's own scale). Sized that way because
-    // the wall is 1.75 tiles tall at 6 repeats, so the texture's pour band and
-    // the bright zone above it BOTH came round a second time and landed squeezed
-    // into the bottom ~15% of the wall — that doubled-up repeat, not shear, is
-    // what read as pinching. At 4 repeats the wall is 1.16 tiles, so the pattern
-    // plays through once from rim to base and there is nothing left to crowd.
+    // Base tiling stays at 0.8333 (4 wraps) for the mug wall chart. Bowl and
+    // plate use 0.4167 → 2 wraps: 1 wrap read too large on those wide bodies,
+    // while 4 wraps was too fine. Vase keeps 0.2083 → 1 wrap on its taller
+    // conformal wall chart.
     tiling: 0.8333,
     // Vase uv1 integrates ds/r along the meridian (radius is not monotonic on
     // a belly, so Mercator stalls there and the pour lands twice). 0.2083 snaps
     // to 1 wrap: two wraps still crossed V=0 on the lower wall (a second dark
     // ring) because offset parked the pour at the belly. One tile covers the
     // wall without that wrap. Floors use a polar disc so the foot and well
-    // do not collapse to a starburst.
-    formTiling: { vase: 0.2083 },
-    // Puts the pour band at 40% of the bowl wall height. Without it the band
-    // sits at 25%, which is where "too low" came from.
+    // do not collapse to a starburst. Bowl/plate sit at 2 wraps; mug keeps the
+    // denser base tiling.
+    formTiling: { bowl: 0.4167, plate: 0.4167, vase: 0.2083 },
+    // Parks the pour band for the 4-wrap mug wall. Without any offset the band
+    // sits lower. Bowl/plate 2-wrap charts need their own park below.
     unwrapOffset: -0.426,
-    // With 1 wrap and conformal v, the texture's pour row (~0.30) lands at the
-    // belly. The shoulder 1/r integral is longer than height-v, so this sits
-    // higher than the 0.46 that parked height-v.
-    formUnwrapOffset: { vase: 0.601 },
+    // Bowl/plate: 2-wrap stripRepeat (1/3) with the shared -0.426 left the pour
+    // on the foot; -0.62 parks texture row ~0.30 mid exterior wall (~rho 0.85)
+    // on the annotated park line. Vase: 1 wrap + conformal v parks ~0.30 at
+    // the belly (shoulder 1/r integral runs longer than height-v).
+    formUnwrapOffset: { bowl: -0.62, plate: -0.62, vase: 0.601 },
     // The one preset on the cylindrical unwrap: this material's dark pour band
     // is its defining feature, and only a cylindrical map keeps a band level.
     unwrap: "cylindrical",

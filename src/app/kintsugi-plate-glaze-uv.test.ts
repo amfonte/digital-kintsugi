@@ -411,9 +411,9 @@ describe("kintsugi plate glaze uv", () => {
     const pouredV = (v: number) => v / 6 + glazeUnwrapOffsetForForm(glazed!, "vase");
 
     expect(glazed).toBeDefined();
-    expect(glazeTilingForForm(glazed!, "bowl")).toBe(0.8333);
+    expect(glazeTilingForForm(glazed!, "bowl")).toBeCloseTo(0.4167, 4);
     expect(glazeTilingForForm(glazed!, "vase")).toBeCloseTo(0.2083, 4);
-    expect(glazeUnwrapOffsetForForm(glazed!, "bowl")).toBeCloseTo(-0.426, 4);
+    expect(glazeUnwrapOffsetForForm(glazed!, "bowl")).toBeCloseTo(-0.62, 4);
     expect(island.enabled).toBe(true);
     expect(island.cylindricalStrip).toBe(true);
     expect(mugIsland.enabled).toBe(true);
@@ -490,7 +490,7 @@ describe("kintsugi plate glaze uv", () => {
     expect(bowl.stripOffsetY).toBeCloseTo(glazeUnwrapOffsetForForm(glazed, "bowl"), 4);
     expect(plate.stripRepeat).toBeCloseTo(bowl.stripRepeat ?? 0, 5);
     expect(plate.stripOffsetY).toBeCloseTo(bowl.stripOffsetY ?? 0, 4);
-    expect(plate.stripRepeat).toBeCloseTo(0.6666666666666666, 5);
+    expect(plate.stripRepeat).toBeCloseTo(0.3333333333333333, 5);
   });
 
   it("kintsugi acceptance: cylindrical forms never flip texture.channel across the catalog", () => {

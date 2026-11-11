@@ -93,6 +93,115 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 
 ## Decision Trail
 
+### Iteration - Bowl/plate glazed pour mid-wall park at 2 wraps
+
+- Request: Keep 2-wrap glazed scale; move the pour line up to the annotated
+  mid/lower-middle exterior mark on the bowl.
+- Task type: Renderer / material UV (Tier 3).
+- User-visible result: Bowl and plate glazed ceramic keep 2 wraps
+  (`stripRepeat` 1/3) while `formUnwrapOffset` parks the pour at mid exterior
+  wall (`bowl`/`plate` `-0.62`). Mug still uses base `-0.426`; vase still
+  `0.601`. Gold seams unchanged.
+- Source/reference checked: User screenshot with red park line on bowl wall;
+  live browser after `-0.55` (still low) then `-0.62` (mid-wall match).
+- Reference inputs: Annotated still
+  `image-351a9465-6a03-47a5-94fd-44b729f9cb81.jpg`.
+- Docs/contracts read: workflow.md, core/runtime-boundary.md,
+  core/performance.md, renderer-technique.md.
+- Contract rules applied: `workflow-required`, `renderer-technique-inventory`,
+  `acceptance-product-observable`.
+- Decision: Set glazed-ceramic
+  `formUnwrapOffset: { bowl: -0.62, plate: -0.62, vase: 0.601 }`.
+- Alternatives rejected: Changing wrap count again; copying vase `0.601`
+  (wrong direction/scale for bowl 2-wrap chart); leaving shared `-0.426`
+  (pour stays on the foot at 2 wraps).
+- State/output mapping: `glazeUnwrapOffsetForForm` → stripOffsetY on poured
+  cylindrical charts; stripRepeat unchanged.
+- Files changed: `src/app/kintsugi/glaze-library.ts`,
+  `src/app/kintsugi-glaze-form-freeze.matrix.json`,
+  `src/app/kintsugi-plate-glaze-uv.test.ts`,
+  `src/app/kintsugi-glaze-form-freeze.test.ts`,
+  `docs/toolcraft/agent-worklog.md`.
+- Verification: Vitest glaze form freeze + plate glaze UV; agent browser bowl
+  Glazed check at `-0.62`.
+- Skipped checks: Full performance checkpoint — offset constant only; gold
+  freeze already green on prior wrap pass.
+- Risks: Plate short meridian may still want a plate-only nudge later.
+
+### Iteration - Bowl/plate glazed ceramic 2-wrap scale
+
+- Request: 1 wrap on bowl/plate glazed ceramic was too large; try 2 wraps.
+- Task type: Renderer / material UV (Tier 3).
+- User-visible result: Bowl and plate glazed ceramic snap to 2 wraps
+  (`formTiling` 0.4167, `stripRepeat` 2/6). Vase stays at 1 wrap; mug stays at
+  4 wraps. Pour offset still `-0.426` (unretuned). Gold seams unchanged.
+- Source/reference checked: Prior 1-wrap bowl/plate browser pass; user said
+  1 wrap was too large.
+- Reference inputs: None new; continues from vase/bowl glaze-scale screenshots.
+- Docs/contracts read: prior glaze-scale pass contracts; incremental retune.
+- Contract rules applied: `workflow-required`, `renderer-technique-inventory`,
+  `acceptance-product-observable`.
+- Decision: Set glazed-ceramic `formTiling` to
+  `{ bowl: 0.4167, plate: 0.4167, vase: 0.2083 }`.
+- Alternatives rejected: Keeping 1 wrap; jumping back to 4 wraps; retuning
+  pour offset before the user judges 2-wrap scale.
+- State/output mapping: same poured `stripRepeat` path as the 1-wrap pass.
+- Files changed: `src/app/kintsugi/glaze-library.ts`,
+  `src/app/kintsugi-glaze-form-freeze.matrix.json`,
+  `src/app/kintsugi-plate-glaze-uv.test.ts`,
+  `docs/toolcraft/agent-worklog.md`.
+- Verification: Vitest glaze form freeze + plate glaze UV + bowl gold freeze;
+  agent browser bowl/plate Glazed check.
+- Skipped checks: Full performance checkpoint — wrap-count constant only.
+- Risks: Pour band height still unretuned at 2 wraps; may need
+  `formUnwrapOffset` after scale is locked.
+
+### Iteration - Bowl/plate glazed ceramic 1-wrap scale
+
+- Request: Increase glazed-ceramic feature scale on the bowl toward the vase
+  look (fewer wraps), and show the impact on bowl and plate. Leave gold seams
+  alone; leave pour-band offset unretuned so height shift is visible.
+- Task type: Renderer / material UV (Tier 3).
+- User-visible result: Bowl and plate glazed ceramic snap to 1 wrap
+  (`formTiling` 0.2083, `stripRepeat` 1/6), matching the vase wrap count. Mug
+  stays on the denser 4-wrap base tiling. Pour offset remains `-0.426`, so the
+  dark pour band can sit differently on bowl/plate walls until retuned. Gold
+  seam geometry is unchanged.
+- Source/reference checked: User screenshots of vase (preferred scale) vs bowl
+  (too fine); live browser on :3002 for bowl, plate, and vase with Glazed
+  selected.
+- Reference inputs: User screenshots `image-d4365d98…` (vase) and
+  `image-fa1609b0…` (bowl).
+- Docs/contracts read: workflow.md, core/runtime-boundary.md,
+  core/performance.md, renderer-technique.md, performance.md,
+  acceptance-testing.md, brainstorming, writing-plans, browser.
+- Contract rules applied: `workflow-required`, `renderer-technique-inventory`,
+  `acceptance-product-observable`.
+- Decision: Extend glazed-ceramic `formTiling` to
+  `{ bowl: 0.2083, plate: 0.2083, vase: 0.2083 }` so bowl/plate share the vase
+  1-wrap snap. Keep base `tiling: 0.8333` for mug. Do not change
+  `unwrapOffset` / `formUnwrapOffset` in this pass.
+- Alternatives rejected: Changing base `tiling` (would also densify/enlarge
+  mug); copying vase `formUnwrapOffset: 0.601` onto bowl/plate now (hides the
+  pour-band impact the user asked to see); 2-wrap middle step (user asked for
+  vase-like fewer wraps).
+- State/output mapping: `glazeTilingForForm(glazed-ceramic, bowl|plate)` →
+  `glazeUvTransform` cylindrical `stripRepeat` → island-shader strip sample on
+  the poured wall chart. Fracture/seam meshes do not read glaze tiling.
+- Files changed: `src/app/kintsugi/glaze-library.ts`,
+  `src/app/kintsugi-glaze-form-freeze.matrix.json`,
+  `src/app/kintsugi-plate-glaze-uv.test.ts`,
+  `docs/toolcraft/agent-worklog.md`.
+- Verification: Vitest glaze form freeze, plate glaze UV, bowl gold freeze
+  (19/19). Agent browser on :3002: bowl, plate, vase with Glazed selected.
+- Skipped checks: Full performance checkpoint — texture wrap count only; no
+  workload/viewport/export path change. `verify:quick` not required beyond the
+  targeted freeze/UV suite for this constant retune.
+- Risks: Bowl/plate pour band height is intentionally unretuned at 1 wrap;
+  may need `formUnwrapOffset` for bowl (and plate) after visual QA. Plate
+  well may still read busier than the vase belly because cylindrical unwrap
+  densifies toward the pole.
+
 ### Iteration - Mug handle fillet chart seam soft-blend
 
 - Request: Body and handle projections are good on all mug glazes, but the

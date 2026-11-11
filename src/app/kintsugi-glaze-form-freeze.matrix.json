@@ -1,8 +1,8 @@
 {
   "bowl": {
     "glazed-ceramic": {
-      "tiling": 0.8333,
-      "unwrapOffset": -0.426,
+      "tiling": 0.4167,
+      "unwrapOffset": -0.62,
       "unwrap": "cylindrical",
       "cylindricalStrip": true,
       "islandEnabled": false,
@@ -11,8 +11,8 @@
       "offsetY": 0.36111667,
       "repeat": 0.27776667,
       "stripOffsetX": 0,
-      "stripOffsetY": -0.426,
-      "stripRepeat": 0.66666667
+      "stripOffsetY": -0.62,
+      "stripRepeat": 0.33333333
     },
     "speckled-ceramic": {
       "tiling": 1.25,
@@ -59,8 +59,8 @@
   },
   "plate": {
     "glazed-ceramic": {
-      "tiling": 0.8333,
-      "unwrapOffset": -0.426,
+      "tiling": 0.4167,
+      "unwrapOffset": -0.62,
       "unwrap": "cylindrical",
       "cylindricalStrip": true,
       "islandEnabled": false,
@@ -69,8 +69,8 @@
       "offsetY": 0.36111667,
       "repeat": 0.27776667,
       "stripOffsetX": 0,
-      "stripOffsetY": -0.426,
-      "stripRepeat": 0.66666667
+      "stripOffsetY": -0.62,
+      "stripRepeat": 0.33333333
     },
     "speckled-ceramic": {
       "tiling": 1.25,

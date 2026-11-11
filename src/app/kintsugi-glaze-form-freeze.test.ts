@@ -231,7 +231,7 @@ describe("kintsugi glaze form freeze", () => {
     expect(matrix.vase.marble.cylindricalStrip).toBe(false);
     expect(matrix.mug["glazed-ceramic"].islandEnabled).toBe(true);
     expect(glazeUnwrapOffsetForForm(glazed, "vase")).toBeCloseTo(0.601, 4);
-    expect(glazeUnwrapOffsetForForm(glazed, "bowl")).toBeCloseTo(-0.426, 4);
+    expect(glazeUnwrapOffsetForForm(glazed, "bowl")).toBeCloseTo(-0.62, 4);
   });
 
   it("kintsugi freeze: vessel switch and glaze apply always rewrite form uniforms", () => {
