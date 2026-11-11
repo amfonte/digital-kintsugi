@@ -10,6 +10,7 @@ import {
   glazeIslandFlags,
   glazeTilingForForm,
   glazeUnwrapOffsetForForm,
+  glazeUsesMugWallChart,
   type GlazePreset,
 } from "./glaze-library";
 import { buildSeamGeometry, type SeamGeometrySource } from "./seams";
@@ -35,8 +36,10 @@ import {
   glazeHandleAttribute,
   glazeIslandAttribute,
   glazeStripUvAttribute,
+  glazeWallUvAttribute,
   setGlazeHandleScale,
   setGlazeIslandUv,
+  setGlazeMugWallChart,
   setGlazeStripUvTransform,
 } from "./glaze-island-shader";
 import {
@@ -826,12 +829,10 @@ export class KintsugiSceneManager {
 
     this.resetVessel();
     // Form change keeps the same glaze id, so applyGlazePreset would no-op on
-    // the next settings tick. Push island/strip/handle + texture channel for
-    // THIS form immediately or plate inherits mug/vase strip state.
-    const glaze = getGlazePreset(this.settings.glazePreset);
-
-    this.syncGlazeFormTransforms(glaze);
-    this.applyGlazeUvTransform(glaze);
+    // the next settings tick. Push island/strip/handle + texture UV for THIS
+    // form immediately or plate inherits mug/vase strip state. applyGlazeUvTransform
+    // always re-syncs form uniforms even when texture maps are already resident.
+    this.applyGlazeUvTransform(getGlazePreset(this.settings.glazePreset));
     this.applyCameraViewportFit();
   }
 
@@ -929,6 +930,7 @@ export class KintsugiSceneManager {
     const transform = glazeUvTransform(preset, formId);
 
     setGlazeIslandUv(material, island.enabled, island.cylindricalStrip);
+    setGlazeMugWallChart(material, glazeUsesMugWallChart(formId, preset));
     setGlazeStripUvTransform(
       material,
       {
@@ -1068,6 +1070,12 @@ export class KintsugiSceneManager {
   }
 
   private applyGlazeUvTransform(preset: GlazePreset): void {
+    // Always rewrite form-scoped island/strip/handle uniforms from the live
+    // vessel + this preset. Texture maps may still be loading for another
+    // swatch; form flags must never wait on that or a prior vessel's wrap
+    // count / strip offset leaks across the shared material.
+    this.syncGlazeFormTransforms(preset);
+
     if (this.activeGlazeTexturePreset !== preset.id) {
       return;
     }
@@ -1082,26 +1090,6 @@ export class KintsugiSceneManager {
       texture.repeat.setScalar(transform.repeat);
       texture.offset.set(transform.offsetX, transform.offsetY);
     }
-
-    setGlazeStripUvTransform(
-      this.glazeMaterial,
-      {
-        x: transform.stripRepeat ?? transform.repeat,
-        y: transform.stripRepeat ?? transform.repeat,
-      },
-      {
-        x: transform.stripOffsetX ?? 0,
-        y: transform.stripOffsetY ?? 0,
-      },
-    );
-    // Match handle triplanar to the LIVE wall density (uv1 * stripRepeat), not
-    // the baked 6-tile chart. Using full glazeUPerRadian alone made handle
-    // chips ~3× denser than a 2-wrap mug body and read as a hard ring.
-    setGlazeHandleScale(
-      this.glazeMaterial,
-      (glazeUPerRadian / Math.max(this.unwrapMaxRadius, 1e-6)) *
-        (transform.stripRepeat ?? transform.repeat),
-    );
   }
 
   // Point one of the shared procedural maps at this preset's unwrap. Never
@@ -1584,9 +1572,13 @@ export class KintsugiSceneManager {
         glazeVertexCount * 2,
       );
 
+      // Pristine cylindrical chart. Mug strap verts overwrite uv1 below; directional
+      // glazes keep reading this copy so the wall is not patched with the tube.
+      const wallUvs = new Float32Array(cylindricalUvs);
+
       // Mug cylindricalStrip samples uv1 for walls. Handle verts keep the tube
-      // chart from the hybrid strip so speckled/marble/terrazzo stop stretching
-      // on the strap. Must run after the cylindrical bake above.
+      // chart from the hybrid strip so speckled stays round on the strap.
+      // Must run after the cylindrical bake above, and must not touch wallUvs.
       if (glazeUnwrap && bisqueUnwrap && this.appliedVesselPreset === "mug") {
         for (let vertex = 0; vertex < glazeUnwrap.handle.length; vertex += 1) {
           if (glazeUnwrap.handle[vertex] > 0.5) {
@@ -1612,6 +1604,7 @@ export class KintsugiSceneManager {
       geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
       geometry.setAttribute("uv", new THREE.BufferAttribute(discUvs, 2));
       geometry.setAttribute("uv1", new THREE.BufferAttribute(cylindricalUvs, 2));
+      geometry.setAttribute(glazeWallUvAttribute, new THREE.BufferAttribute(wallUvs, 2));
       // Island shader is always compiled; every form must ship these attrs.
       geometry.setAttribute(
         glazeStripUvAttribute,

@@ -5,7 +5,12 @@ import {
   radialHybridUnwrapUvs,
 } from "./kintsugi/glaze-disc-uv";
 import { applyGlazeIslandShaderPatches } from "./kintsugi/glaze-island-shader";
-import { glazeDiscTilingScale } from "./kintsugi/glaze-library";
+import {
+  glazeDiscTilingScale,
+  glazePresets,
+  glazeUsesMugWallChart,
+} from "./kintsugi/glaze-library";
+import { vesselPresetIds } from "./kintsugi/vessel-library";
 import { createVesselSurfaces } from "./kintsugi/vessel-profile";
 
 const meshPhysicalVertex = `
@@ -73,5 +78,63 @@ describe("kintsugi mug handle triplanar", () => {
     expect(patched.fragmentShader).toContain("handleMix");
     expect(patched.fragmentShader).toContain("glazeIslandEnabled");
     expect(patched.vertexShader).toContain("aGlazeHandle");
+    expect(patched.vertexShader).toContain("aGlazeWallUv");
+    expect(patched.fragmentShader).toContain("smoothstep(0.0, 0.35, clamp(vGlazeHandle, 0.0, 1.0))");
+    expect(patched.fragmentShader).toContain("smoothstep(0.9, 1.0, clamp(vGlazeHandle, 0.0, 1.0))");
+    expect(patched.fragmentShader).toContain("axisPower");
+    expect(patched.fragmentShader).toContain("6.0");
+    expect(patched.fragmentShader).toContain("24.0");
+  });
+
+  it("keeps the wall chart on mug glazed, marble, and terrazzo only", () => {
+    const mug = createVesselSurfaces("mug");
+    const lookup = createRadialGlazeDiscLookup(mug, glazeDiscTilingScale);
+    const wall = mug.outerPoint(0, 0.7);
+    const wallUv = lookup.uvAt(wall.x, wall.y, wall.z);
+
+    expect(wallUv.handle).toBeGreaterThan(0.85);
+    expect(wallUv.handle).toBeCloseTo(0.9, 5);
+
+    const fracture = buildFracture(mug, {
+      branching: 0.35,
+      density: 8,
+      impacts: [],
+      seed: 11,
+      width: 0.02,
+    });
+    const glaze = fracture.shards[0].glazePositions;
+    const unwrap = radialHybridUnwrapUvs(glaze, lookup);
+    let strap = 0;
+    let filletBlend = 0;
+
+    for (let vertex = 0; vertex < unwrap.handle.length; vertex += 1) {
+      const x = glaze[vertex * 3];
+      const weight = unwrap.handle[vertex];
+
+      if (x > 0.7 && weight === 1) {
+        strap += 1;
+      }
+
+      // Fillet leave ramp: between the capped wall and the free strap.
+      if (x > 0.45 && x < 0.6 && weight > 0.9 && weight < 1) {
+        filletBlend += 1;
+      }
+    }
+
+    expect(strap).toBeGreaterThan(10);
+    expect(filletBlend).toBeGreaterThan(100);
+
+    for (const formId of vesselPresetIds) {
+      for (const preset of glazePresets) {
+        const wallChart = glazeUsesMugWallChart(formId, preset);
+        const directionalMug =
+          formId === "mug" &&
+          (preset.id === "glazed-ceramic" ||
+            preset.id === "marble" ||
+            preset.id === "terrazzo");
+
+        expect(wallChart, `${formId}/${preset.id}`).toBe(directionalMug);
+      }
+    }
   });
 });

@@ -93,6 +93,144 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 
 ## Decision Trail
 
+### Iteration - Mug handle fillet chart seam soft-blend
+
+- Request: Body and handle projections are good on all mug glazes, but the
+  body→handle fillet still shows a stretch band into a hard seam. Soften only
+  that segue (plate underside mirror analogy). No leak to other vessels/glazes.
+- Task type: Visual mismatch, renderer (Tier 3).
+- User-visible result: Mug fillet verts soft-ramp from the wall chart into
+  strap triplanar instead of a hard 0.98→1 cut. Wall beside the handle stays
+  on the wall chart. Speckled and non-mug forms keep prior behavior.
+- Source/reference checked: User screenshots circling upper/lower handle
+  junctions on glazed/marble/terrazzo; live cage samples showed fillet at
+  weight 0.98 and strap at 1.0 with no intermediate leave band; plate
+  underside polar strip re-centering is the chart-seam continuity precedent.
+- Reference inputs: Three user screenshots of mug junctions
+  (`image-579878e5…`, `image-85986400…`, `image-0f8e150f…`).
+- Docs/contracts read: workflow.md, decision-contract.md, runtime-boundary.md,
+  renderer-technique.md, component-rules.md, acceptance-testing.md,
+  systematic-debugging.
+- Contract rules applied: `workflow-required`, `renderer-technique-inventory`,
+  `acceptance-product-observable`.
+- Decision: Mug-only `mugHandleWeight` soft-leaves the lathe
+  (`smoothstep(0, 0.035, profileDist)`) from an on-wall cap of 0.9 up to 1.
+  Wall-chart shader mix uses `smoothstep(0.9, 1.0, vGlazeHandle)` instead of
+  `step(0.99, …)`. Speckled still saturates via `smoothstep(0, 0.35)`. Program
+  cache key bumped to `…v11-mug-fillet`.
+- Alternatives rejected: Softening the shared speckled feather (would retint
+  speckled); lowering wall-chart mix onto the wall itself (reintroduces marble
+  mirror / terrazzo fade); true polar UV mirroring like the plate underside
+  (handle and strap are different chart families — leave-ramp blend is the
+  equivalent continuity fix).
+- State/output mapping: mug fracture bake → `aGlazeHandle` leave ramp;
+  `glazeMugWallChart` → soft fillet mix into triplanar. Other forms keep
+  handle weight 0.
+- Files changed: `src/app/kintsugi/glaze-disc-uv.ts`,
+  `src/app/kintsugi/glaze-island-shader.ts`,
+  `src/app/kintsugi-mug-handle-triplanar.test.ts`,
+  `docs/toolcraft/agent-worklog.md`.
+- Verification: Vitest handle triplanar, handle UV, plate UV, form freeze, bowl
+  gold freeze (22/22). Browser on :3002 after reload + Reset vessel: mug
+  marble/terrazzo at Y=-90 with fillet leave rebuilt.
+- Skipped checks: Full performance checkpoint is not required for this
+  post-first-working non-performance edit.
+- Risks: After HMR of disc-UV, `aGlazeHandle` must be rebaked (Reset vessel /
+  remount mug) or the live mesh keeps the old hard weights. A faint
+  orientation break can remain where cylindrical wall UV meets triplanar;
+  user visual QA at the circled junctions is the final gate.
+
+### Iteration - Mug wall chart for glazed, marble, and terrazzo
+
+- Request: Fix mug projection on glazed ceramic, terrazzo, and marble. Leave
+  speckled ceramic unchanged on body and handle. No leak onto bowl, plate, or vase.
+- Task type: Visual mismatch, renderer (Tier 3).
+- User-visible result: Mug glazed ceramic keeps the dark pour band level through
+  the wall beside the handle. Mug marble no longer mirrors on that wall. Mug
+  terrazzo no longer fades where the strap projection was blended into the body.
+  Speckled ceramic, and every other vessel, keep the previous chart.
+- Source/reference checked: User screenshots of mug glazed, marble, and terrazzo;
+  handle-weight samples on the revolved wall (handle side saturates at 1 from
+  mid-wall up; 23/72 azimuths at mid height were above 0.5).
+- Reference inputs: None. Still screenshots of the running mug, not a video reference.
+- Docs/contracts read: workflow.md, decision-contract.md, runtime-boundary.md,
+  renderer-technique.md.
+- Contract rules applied: `workflow-required`, `renderer-technique-inventory`,
+  `acceptance-product-observable`.
+- Decision: On-profile handle weight caps at 0.98 so weight 1 means the
+  off-profile strap only. Speckled's `smoothstep(0, 0.35)` still saturates, and
+  uv1 is still overwritten above 0.5, so speckled samples do not move. Mug
+  glazed, marble, and terrazzo set `glazeMugWallChart` and sample `aGlazeWallUv`
+  (cylindrical uv1 copied before the strap overwrite). Triplanar runs only at
+  weight 1, with a sharper axis blend. The uniform is 0 for speckled and for
+  every other form.
+- Alternatives rejected: Changing the shared triplanar feather for every glaze
+  (would retint speckled); baking a different uv1 per preset (one mesh, four
+  glazes); turning triplanar off on the strap itself (chips stretch again).
+- State/output mapping: form picker + glaze picker → `glazeUsesMugWallChart` →
+  `glazeMugWallChart` uniform + `aGlazeWallUv`. Speckled and non-mug forms stay
+  on uv1 / soft triplanar.
+- Files changed: `src/app/kintsugi/glaze-disc-uv.ts`,
+  `src/app/kintsugi/glaze-library.ts`, `src/app/kintsugi/glaze-island-shader.ts`,
+  `src/app/kintsugi/scene.ts`, `src/app/kintsugi-mug-handle-triplanar.test.ts`,
+  `src/app/kintsugi-glaze-form-freeze.test.ts`, `docs/toolcraft/agent-worklog.md`.
+- Verification: Vitest handle triplanar, form freeze, plate/mug UV, and bowl
+  gold freeze (22/22). Browser on :3002: mug glazed pour band stays level into
+  the handle side at yaw 70; mug terrazzo chips stay crisp on that wall; mug
+  marble veins no longer mirror there; mug speckled still reads as one grain
+  on body and handle; vase marble and vase glazed keep their own charts (one
+  level pour on the vase).
+- Skipped checks: Full performance checkpoint is not required for this post-first-working non-performance edit.
+- Risks: The strap itself is still triplanar for the three glazes, so the pour
+  band can still break on the handle loop. The wall beside it no longer does.
+
+### Iteration - Form×glaze isolation freeze gates
+
+- Request: Put hard gates in place so glaze/projection work on one vessel
+  cannot leak into other models when toggling forms or materials.
+- Task type: Broken behavior / acceptance freeze (Tier 2).
+- User-visible result: No visible product change when routing is already
+  correct; regressions that rewrite another form's wrap count, island flags,
+  strip offset, or shader cache key now fail unit freeze gates before browser.
+- Source/reference checked: Current dialed plate/vase/mug/bowl routing after
+  commit `7005401`; prior leak vectors (shared material uniforms, MAP_UV
+  channel flips, `formId !== "plate"` cylindrical bypass, polar strip
+  re-centering on vase walls, program cache key flips).
+- Docs/contracts read: workflow.md, decision-contract.md,
+  runtime-boundary.md, acceptance-testing.md, brainstorming, writing-plans.
+- Contract rules applied: `workflow-required`, `acceptance-product-observable`,
+  `renderer-technique-inventory`.
+- Decision: Freeze every form×glaze routing snapshot in
+  `kintsugi-glaze-form-freeze.matrix.json`; assert order-independent pure
+  snapshots, shared-material userData rewrite tours, cross-form tiling/
+  strip isolation, source gates that vessel switch + glaze apply always
+  re-sync form uniforms, stable island program cache key, and explicit
+  per-form `switch (formId)` island flags. `applyGlazeUvTransform` always
+  calls `syncGlazeFormTransforms` so form flags never wait on texture loads.
+- Alternatives rejected: Trusting comments alone; keeping shared boolean
+  algebra in `glazeIslandFlags` (every prior leak came from one-line
+  exceptions); regenerating the matrix automatically in CI (would hide
+  intentional dial-in drift).
+- State/output mapping: form picker + glaze picker →
+  `glazeIslandFlags(form, preset)` + `glazeUvTransform(preset, form)` →
+  shared glaze material uniforms/userData; freeze matrix is the authority.
+- Files changed: `src/app/kintsugi/glaze-library.ts`,
+  `src/app/kintsugi/scene.ts`,
+  `src/app/kintsugi-glaze-form-freeze.matrix.json`,
+  `src/app/kintsugi-glaze-form-freeze.test.ts`,
+  `scripts/dump-glaze-form-freeze.mjs`,
+  `docs/toolcraft/agent-worklog.md`.
+- Verification: `npx vitest run src/app/kintsugi-glaze-form-freeze.test.ts
+  src/app/kintsugi-plate-glaze-uv.test.ts` (15/15). `npm run verify:quick`
+  still blocked by pre-existing line-budget and signed-runtime integrity
+  failures unrelated to this gate (fracture/scene/seams budgets; modified
+  `src/toolcraft` copies).
+- Skipped: Full browser perf / final gate (Tier 2 isolation gates; no
+  first-working or perf complaint).
+- Risks: Intentional dial-ins must regenerate the freeze matrix via
+  `npx vite-node scripts/dump-glaze-form-freeze.mjs` or tests fail on
+  purpose; mug handle projection still open separately.
+
 ### Iteration - Plate glazed ceramic matches bowl cylindrical
 
 - Request: Marble/terrazzo/speckle plate undersides look correct again, but

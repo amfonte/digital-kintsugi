@@ -47,6 +47,16 @@ const glazeCylindricalTilesAround = 6;
 const profileSamples = 192;
 const rimSamples = 16;
 const handleSkip = 0.08;
+// Soft leave of the lathe inside the +X handle region. A hard cut at handleSkip
+// left one fillet band on cylindrical wall UV (stretch) then a hard seam into
+// strap triplanar — the circled body→handle segue. Plate underside mirrors its
+// two charts across the lip join; here the mug-only weight ramps across that
+// same kind of chart seam so the blend stays on the fillet, not the wall.
+// Start at 0 (any proudness) and finish before handleSkip so the first fillet
+// rings are already mostly triplanar; ending at handleSkip left mix ~0.07 at
+// dist 0.02 and the smear survived.
+const handleLeaveStart = 0;
+const handleLeaveEnd = 0.035;
 // Matches mugHandleCage: strap + fillet sit on +X proud of the revolved wall.
 // Distance-to-profile alone misses the fillet (still near the lathe), which is
 // where cylindrical uv1 smears chips into streaks at the strap roots. Thresholds
@@ -84,16 +94,26 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
   return t * t * (3 - 2 * t);
 }
 
-function mugHandleWeight(x: number, rho: number, offProfile: boolean): number {
-  if (offProfile) {
-    return 1;
+function mugHandleWeight(x: number, rho: number, profileDist: number): number {
+  // Product of the two soft edges so only the +X fillet rises, not the whole wall.
+  const region =
+    smoothstep(mugHandleMinX - mugHandleFeatherX, mugHandleMinX + mugHandleFeatherX, x) *
+    smoothstep(mugHandleMinRho - mugHandleFeatherRho, mugHandleMinRho + mugHandleFeatherRho, rho);
+
+  if (region <= 0) {
+    return 0;
   }
 
-  // Product of the two soft edges so only the +X fillet rises, not the whole wall.
-  return (
-    smoothstep(mugHandleMinX - mugHandleFeatherX, mugHandleMinX + mugHandleFeatherX, x) *
-    smoothstep(mugHandleMinRho - mugHandleFeatherRho, mugHandleMinRho + mugHandleFeatherRho, rho)
-  );
+  // On the revolved wall (dist ~ 0) stay capped under 1 so directional mug glazes
+  // keep sampling the wall chart. Cap at 0.9 (not 0.98) so the fillet leave ramp
+  // has a real 0.9→1 band for soft body↔triplanar mixing; a 0.98 cap left the
+  // weld at ~0.985 and the shader blend barely moved. Speckled's smoothstep(0,
+  // 0.35) still saturates for any region above 0.35, so this does not retint
+  // speckled or other vessels.
+  const onWall = Math.min(region, 0.9);
+  const leave = smoothstep(handleLeaveStart, handleLeaveEnd, profileDist);
+
+  return onWall + (1 - onWall) * leave;
 }
 
 function isDiscSlope(dr: number, dy: number): boolean {
@@ -457,9 +477,10 @@ export function createRadialGlazeDiscLookup(
         ? theta
         : wrapTheta(theta, options.referenceTheta);
     const polarStrip = stripChart === "polar";
-    const offProfile = hit.dist >= handleSkip * handleSkip;
+    const profileDist = Math.sqrt(hit.dist);
+    const offProfile = profileDist >= handleSkip;
     const mugHandle =
-      handleChart !== null ? mugHandleWeight(x, rho, offProfile) : 0;
+      handleChart !== null ? mugHandleWeight(x, rho, profileDist) : 0;
     const pathR =
       vScale *
       (hit.kind === "inner"

@@ -266,33 +266,54 @@ export function discGlazeStripTurns(tiling: number, stripTiles: number): number 
   return (stripTiles * tiling) / glazeDiscTilingScale;
 }
 
+// Mug handle weight saturates on the revolved wall, not only the strap. Speckled
+// ceramic hides that (isotropic grain). These three show it: marble mirrors,
+// terrazzo ghosts, and the glazed pour band jumps. They read the pristine
+// cylindrical wall chart instead. Every other form stays off this path.
+const mugWallChartPresetIds = new Set(["glazed-ceramic", "marble", "terrazzo"]);
+
+export function glazeUsesMugWallChart(formId: string, preset: GlazePreset): boolean {
+  return formId === "mug" && mugWallChartPresetIds.has(preset.id);
+}
+
 export function glazeIslandFlags(
   formId: string,
   preset: GlazePreset,
 ): { cylindricalStrip: boolean; enabled: boolean } {
-  const radial = formId === "plate" || formId === "vase" || formId === "mug";
-  // Mug walls always read the conformal uv1 strip. Arc-length strips stay
-  // square only at the join radius; farther out they elongate speckles and
-  // veins vertically — the smear shared by every disc glaze on the mug body.
-  //
-  // Poured cylindrical glazes (bowl + plate) also ride uv1 through this strip
-  // uniform path so the dark pour band stays level. Flipping Three
-  // texture.channel between 0 and 1 changes MAP_UV only on material recompile;
-  // form toggles that skip needsUpdate leave the wrong UV set stuck. Keep
-  // channel 0 forever and gate uv1 through glazeCylindricalStrip instead.
-  const cylindricalStrip =
-    formId === "mug" || preset.unwrap === "cylindrical";
+  // Explicit per-form routing. Do not collapse these into shared boolean
+  // algebra — every past cross-form leak came from a one-line exception that
+  // silently changed another vessel. Channel stays 0 forever; uv1 is gated by
+  // glazeCylindricalStrip so form toggles never leave MAP_UV stuck.
+  const unwrap = preset.unwrap ?? "disc";
 
-  return {
-    cylindricalStrip,
-    // Plate disc presets keep polar island (well + mirrored underside). Plate
-    // poured ceramic must NOT island-mix onto that polar chart — same full-body
-    // uv1 path as the bowl, or the underside reads as a grain starburst.
-    enabled:
-      formId === "plate"
-        ? preset.unwrap !== "cylindrical"
-        : radial && (preset.unwrap !== "cylindrical" || cylindricalStrip),
-  };
+  switch (formId) {
+    case "bowl":
+      // Full-body maps only. Poured ceramic still uses the cylindrical strip
+      // uniform path so the pour band stays level without island mix.
+      return {
+        cylindricalStrip: unwrap === "cylindrical",
+        enabled: false,
+      };
+    case "plate":
+      // Disc presets: polar island + mirrored underside. Poured ceramic: same
+      // full-body uv1 path as the bowl (no polar island) or the pour grain
+      // collapses into a foot-center starburst.
+      return unwrap === "cylindrical"
+        ? { cylindricalStrip: true, enabled: false }
+        : { cylindricalStrip: false, enabled: true };
+    case "vase":
+      // Floors stay polar disc; walls island-mix. Poured ceramic walls ride uv1.
+      return {
+        cylindricalStrip: unwrap === "cylindrical",
+        enabled: true,
+      };
+    case "mug":
+      // Walls always read conformal uv1 (disc arc-length elongates speckles).
+      // Floors stay polar disc via island mix for every preset.
+      return { cylindricalStrip: true, enabled: true };
+    default:
+      return { cylindricalStrip: false, enabled: false };
+  }
 }
 
 export const glazePickerItems: readonly ToolcraftImagePickerItemSchema[] =

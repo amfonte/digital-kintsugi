@@ -3,6 +3,9 @@ import { Vector2, type MeshPhysicalMaterial, type WebGLProgramParametersWithUnif
 export const glazeStripUvAttribute = "aGlazeStripUv";
 export const glazeIslandAttribute = "aGlazeIsland";
 export const glazeHandleAttribute = "aGlazeHandle";
+// Pristine cylindrical uv1, captured before the mug strap overwrites uv1.
+// Sampled only while glazeMugWallChart is on.
+export const glazeWallUvAttribute = "aGlazeWallUv";
 
 // onBeforeCompile runs before ShaderChunk includes expand. Patch those include
 // lines, not the texture2D samples inside them — those strings are not in the
@@ -23,6 +26,7 @@ type GlazeIslandMaterial = MeshPhysicalMaterial & {
     glazeCylindricalStrip?: boolean;
     glazeHandleScale?: number;
     glazeIslandUv?: boolean;
+    glazeMugWallChart?: boolean;
     glazeShader?: WebGLProgramParametersWithUniforms;
     glazeStripOffset?: { x: number; y: number };
     glazeStripRepeat?: { x: number; y: number };
@@ -34,10 +38,11 @@ type GlazeIslandMaterial = MeshPhysicalMaterial & {
 // bag per material; swapping programs orphans the island uniforms and reuses a
 // cached program without onBeforeCompile — that was the bowl↔plate leak when
 // channel flipped between uv and uv1 across form toggles.
-const glazeIslandProgramCacheKey = "glaze-island-uv-ramp-mix-handle-tri-soft-v8-cyl-body";
+const glazeIslandProgramCacheKey = "glaze-island-uv-ramp-mix-handle-tri-soft-v11-mug-fillet";
 
 const vertexPars = /* glsl */ `
 attribute vec2 aGlazeStripUv;
+attribute vec2 aGlazeWallUv;
 attribute float aGlazeIsland;
 attribute float aGlazeHandle;
 #if !defined(USE_UV1)
@@ -48,6 +53,7 @@ uniform vec2 glazeStripOffset;
 uniform float glazeCylindricalStrip;
 uniform float glazeHandleScale;
 uniform float glazeIslandEnabled;
+uniform float glazeMugWallChart;
 varying vec2 vGlazeStripMapUv;
 varying vec2 vGlazeStripNormalUv;
 varying vec2 vGlazeStripRoughnessUv;
@@ -64,6 +70,9 @@ vGlazeHandle = aGlazeHandle;
 vGlazeObjectPos = position;
 vGlazeObjectNormal = normal;
 vec2 glazeStripSource = glazeCylindricalStrip > 0.5 ? uv1 : aGlazeStripUv;
+if (glazeMugWallChart > 0.5) {
+  glazeStripSource = aGlazeWallUv;
+}
 vec2 glazeStripUv = glazeStripSource * glazeStripRepeat + glazeStripOffset;
 vGlazeStripMapUv = glazeStripUv;
 vGlazeStripNormalUv = glazeStripUv;
@@ -83,6 +92,7 @@ varying vec3 vGlazeObjectNormal;
 uniform float glazeHandleScale;
 uniform float glazeIslandEnabled;
 uniform float glazeCylindricalStrip;
+uniform float glazeMugWallChart;
 uniform vec2 glazeStripRepeat;
 uniform vec2 glazeStripOffset;
 
@@ -90,7 +100,10 @@ uniform vec2 glazeStripOffset;
 // chips round on the tube; baked cylindrical/sagittal charts collapse there.
 vec4 glazeHandleTriplanar(sampler2D tex) {
   vec3 blend = abs(normalize(vGlazeObjectNormal));
-  blend = pow(blend, vec3(6.0));
+  // Speckled keeps the soft 6-wide blend. Directional mug glazes sharpen it so
+  // the strap does not grow a second fade where the axes trade off.
+  float axisPower = glazeMugWallChart > 0.5 ? 24.0 : 6.0;
+  blend = pow(blend, vec3(axisPower));
   blend /= max(blend.x + blend.y + blend.z, 1e-5);
   // glazeHandleScale is already wall density (glazeUPerRadian/radius * stripRepeat).
   float scale = max(glazeHandleScale, 1e-5);
@@ -147,9 +160,14 @@ vec4 glazeIslandTex(sampler2D tex, vec2 discUv, vec2 stripUv) {
     return glazeBodyIslandTex(tex, discUv, stripUv);
   }
 
-  // Soft handle weight removes the hard strap ring. Remap so the fillet is
-  // mostly triplanar; only a thin outer band still sees stretched body UVs.
-  float handleMix = smoothstep(0.0, 0.35, clamp(vGlazeHandle, 0.0, 1.0));
+  // Speckled: soft handle weight removes the hard strap ring. Remap so the
+  // fillet is mostly triplanar; only a thin outer band still sees body UVs.
+  // Directional mug glazes: wall stays on the wall chart (weight capped at
+  // 0.9 on-profile → mix 0). The fillet leave ramp (0.9→1) soft-blends into
+  // strap triplanar so the body→handle segue is not a hard seam + stretch band.
+  float handleMix = glazeMugWallChart > 0.5
+    ? smoothstep(0.9, 1.0, clamp(vGlazeHandle, 0.0, 1.0))
+    : smoothstep(0.0, 0.35, clamp(vGlazeHandle, 0.0, 1.0));
 
   if (handleMix <= 0.001) {
     return glazeBodyIslandTex(tex, discUv, stripUv);
@@ -217,7 +235,12 @@ const normalFragmentMaps = /* glsl */ `
 
 	// Handle uses triplanar albedo; its TBN still comes from the collapsed
 	// cylindrical UVs and re-introduces the streak. Keep geometric normals.
-	if (vGlazeHandle <= 0.5) {
+	// Wall-chart glazes only do that once the fillet leave ramp leans handle.
+	// The on-wall feather (weight up to 0.9) is body and needs the wall map.
+	float glazeBodyNormals = glazeMugWallChart > 0.5
+		? 1.0 - step(0.5, smoothstep(0.9, 1.0, clamp(vGlazeHandle, 0.0, 1.0)))
+		: step(vGlazeHandle, 0.5);
+	if (glazeBodyNormals > 0.5) {
 		vec3 mapN = glazeIslandTex( normalMap, vNormalMapUv, vGlazeStripNormalUv ).xyz * 2.0 - 1.0;
 
 		#if defined( USE_PACKED_NORMALMAP )
@@ -361,6 +384,9 @@ export function attachGlazeIslandUvCompile(material: MeshPhysicalMaterial): void
     shader.uniforms.glazeIslandEnabled = {
       value: glazeMaterial.userData.glazeIslandUv ? 1 : 0,
     };
+    shader.uniforms.glazeMugWallChart = {
+      value: glazeMaterial.userData.glazeMugWallChart ? 1 : 0,
+    };
     glazeMaterial.userData.glazeShader = shader;
   };
 }
@@ -418,5 +444,20 @@ export function setGlazeIslandUv(
 
   if (shader?.uniforms.glazeCylindricalStrip) {
     shader.uniforms.glazeCylindricalStrip.value = cylindricalStrip ? 1 : 0;
+  }
+}
+
+export function setGlazeMugWallChart(
+  material: MeshPhysicalMaterial,
+  enabled: boolean,
+): void {
+  const glazeMaterial = material as GlazeIslandMaterial;
+
+  glazeMaterial.userData.glazeMugWallChart = enabled;
+
+  const shader = glazeMaterial.userData.glazeShader;
+
+  if (shader?.uniforms.glazeMugWallChart) {
+    shader.uniforms.glazeMugWallChart.value = enabled ? 1 : 0;
   }
 }
