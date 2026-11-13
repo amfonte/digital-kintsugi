@@ -93,6 +93,73 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 
 ## Decision Trail
 
+### Iteration - Seat plate gold on the foot fillet
+
+- Request: The seam still opens holes and throws jagged spikes where it runs into the bottom rim. It should cut smoothly through the foot ridge. The ceramic foot stays as it is. Bowl gold stays the reference.
+- Task type: Renderer visual mismatch (Tier 3).
+- User-visible result: Plate gold that crosses the foot ring stays on the outer skin instead of folding through the fillet. The side of the bead that was buried in the clay comes back out to the surface, and the side that stood off the ridge sits back down. The cap itself is not pulled into the corner. Bowl gold is unchanged.
+- Source/reference checked: Underside of the running plate after a strike, plus a mesh measurement of the crack wall's outer row. Before this pass that row sat 0.016 inside the outer skin on one side of the bead and 0.016 outside it on the other, on edges about 0.022 long, at the inner fillet (s ≈ 0.45). The cap's own deepest vertex stayed at the designed base sink (−0.0014).
+- Reference inputs: The live plate at the foot ring, speckled glaze, orientation X ≈ 155°.
+- Docs/contracts read: workflow.md, decision-contract.md, core/runtime-boundary.md, component-rules.md, renderer-technique.md. Systematic debugging was already in progress for this ridge.
+- Contract rules applied: `workflow-required`, `renderer-technique-inventory`, `acceptance-product-observable`, `canvas-no-app-ui`, `performance-coverage-levels`.
+- Decision: Keep the shared bead builder. After it runs, and only for the plate, split crack-wall edges that cross the foot, then slide the outer row along the outer-skin normal until it sits at the same `wallDisp` the builder uses on a straight run. Split and seat a second time, because the first seat lengthens the edge it just repaired. Leave the cap on the surface and only smooth its shading across the fillet. The earlier Gaussian reseat is not this behavior: it pulled the crest inside the clay.
+- Alternatives rejected: Chord-fairing the gold toward its along-seam neighbors. On this convex fillet that chord is inside the ceramic, so it opens the holes it was meant to close. Editing `seams.ts` would move bowl gold. Adding rings to the ceramic foot would change the accepted form. Polygon offset on the shared gold material bites the bowl's coverage edge.
+- State/output mapping: `vessel.form === "plate"` selects `finishPlateSeam` after `buildSeamGeometry`. The seat reads the outer profile only and writes position, offset, and shaded normals. Relief is unchanged. Bowl, vase, and mug skip the pass.
+- Files changed: `src/app/kintsugi/plate-seam-finish.ts`, `src/app/kintsugi-plate-profile.test.ts`, `docs/toolcraft/agent-worklog.md`.
+- Verification: `npx vitest run src/app/kintsugi-plate-profile.test.ts src/app/kintsugi-bowl-gold-freeze.test.ts` — 17 passed. The foot test requires the outer-row tunnel (most negative lift, including edge midpoints) to come back from below −0.01 to above −0.004, the crest-normal turn to drop below 55% of the raw kink, and fin lift to stay 0. Browser at http://127.0.0.1:3002 after a reload and strike: oblique crossings read as a continuous bead. A branch that hits the fillet head-on can still pinch slightly.
+- Skipped checks: Full `verify:perf` is not required for this post-first-working visual fix. The pass does not change fracture workload, viewport, or export size. `npm run verify:quick` stays blocked by pre-existing line budgets in `scene.ts`, `fracture.ts`, and `seams.ts`.
+- Risks: The head-on crossing can still look narrower than the rest of the vein. Vase and mug seams are still unfinished.
+
+### Iteration - Round plate gold across the foot ridge
+
+- Request: Seams still kink, pinch, and throw small spikes where they cross the
+  ridges on the base. The top of the plate is acceptable because that profile
+  has fewer edges. Make the base gold more uniform. Bowl gold stays the
+  reference.
+- Task type: Renderer visual mismatch (Tier 3).
+- User-visible result: Gold crossing the plate foot ring follows a gentler
+  curve, so the bead stays a continuous round repair instead of creasing at
+  each corner of the foot. The ceramic foot is unchanged. Bowl gold is
+  unchanged.
+- Source/reference checked: User underside screenshot with the foot-ring
+  crossings marked. Outer profile sampled at 0.005 steps: the foot turns up
+  to 0.54 rad across 0.0056 world units around s 0.44–0.49. The same step on
+  the well does not. A Gaussian of sigma 0.012 along that band drops the
+  turn to about 0.1 rad and moves the profile by about 0.003.
+- Reference inputs: One user screenshot of the plate underside with four
+  foot-ring crossings circled.
+- Docs/contracts read: workflow.md, decision-contract.md,
+  core/runtime-boundary.md, component-rules.md, renderer-technique.md,
+  acceptance-testing.md, performance.md, systematic-debugging.
+- Contract rules applied: `workflow-required`, `renderer-technique-inventory`,
+  `acceptance-product-observable`, `canvas-no-app-ui`,
+  `performance-coverage-levels`.
+- Decision: Keep the shared bead builder. After it runs, and only for the
+  plate, reseat outer-skin gold whose meridian station is on the foot ring
+  onto a blurred copy of that profile, then sink any fin the fillet stands
+  back up. The blur is a surface-of-revolution filter, so it does not move
+  the inner well.
+- Alternatives rejected: An `if (plate)` branch inside `seams.ts`. Editing
+  the shared grid would also round bowl gold, which is already smooth.
+  Adding meridian rings would smooth the ceramic foot, which is already the
+  accepted form. Widening the bead would hide the kink by making it fatter.
+- State/output mapping: `vessel.form === "plate"` selects `finishPlateSeam`
+  after `buildSeamGeometry`. The foot pass reads the outer profile only.
+  Relief is unchanged. Bowl, vase, and mug skip the pass.
+- Files changed: `src/app/kintsugi/plate-seam-finish.ts`,
+  `src/app/kintsugi-plate-profile.test.ts`, `docs/toolcraft/agent-worklog.md`.
+- Verification: `npx vitest run src/app/kintsugi-plate-profile.test.ts -t "plate gold"`
+  passed (foot-band crest turn drops below 55% of the raw kink, and the fin
+  lift stays 0). `npx vitest run src/app/kintsugi-bowl-gold-freeze.test.ts`
+  4/4. Browser at http://127.0.0.1:3002: plate strike, X rotation 150° and
+  180°, underside seams read as continuous beads across the base.
+- Skipped checks: `npm run verify:quick` is still blocked by pre-existing
+  line budgets in `scene.ts`, `fracture.ts`, and `seams.ts`. Full
+  `verify:perf` is not required for this post-first-working visual fix.
+  The pass does not change fracture workload, viewport, or export size.
+- Risks: A polished bead still has a specular line along its crest. Vase
+  and mug seams are still unfinished.
+
 ### Iteration - Bury plate gold wall fins under the cap
 
 - Request: Plate gold should read as round beads. Seams showed ridges along

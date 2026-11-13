@@ -6,7 +6,12 @@ import {
   type FractureSettings,
   type ImpactPoint,
 } from "./kintsugi/fracture";
-import { finishPlateSeam, plateSeamFinLift } from "./kintsugi/plate-seam-finish";
+import {
+  finishPlateSeam,
+  plateFootBeadTurn,
+  plateFootOuterTunnel,
+  plateSeamFinLift,
+} from "./kintsugi/plate-seam-finish";
 import { buildSeamGeometry } from "./kintsugi/seams";
 import { crackBranching, shardsPerStrike } from "./kintsugi/scene";
 import {
@@ -748,6 +753,45 @@ describe("kintsugi plate profile", () => {
 
     expect(moved).toBeGreaterThan(20);
     expect(moved).toBeLessThan(seams.totalVertexCount * 0.08);
+  });
+
+  it("kintsugi acceptance: plate gold rounds across the foot ridge", () => {
+    const plate = createVesselSurfaces("plate");
+    const relief = 0.0051;
+    const fracture = buildFracture(
+      plate,
+      struck(
+        {
+          branching: crackBranching,
+          density: shardsPerStrike,
+          gapHalf: 0.0055,
+          seed: 21,
+          width: 0.054,
+        },
+        [{ s: 0.28, theta: 0.4 }],
+      ),
+    );
+    const seams = buildSeamGeometry(plate, fracture.seamPaths, {
+      gapHalf: 0.0055,
+      relief,
+      seed: 21,
+      width: 0.054,
+      widthModel: fracture.widthModel,
+    });
+    const before = plateFootBeadTurn(seams, plate);
+    const beforeTunnel = plateFootOuterTunnel(seams, plate);
+    const beforeCount = seams.totalVertexCount;
+
+    finishPlateSeam(seams, plate, relief);
+
+    const after = plateFootBeadTurn(seams, plate);
+    const afterTunnel = plateFootOuterTunnel(seams, plate);
+
+    expect(before).toBeGreaterThan(0.35);
+    expect(after).toBeLessThan(before * 0.55);
+    expect(beforeTunnel).toBeLessThan(-0.01);
+    expect(afterTunnel).toBeGreaterThan(-0.004);
+    expect(seams.totalVertexCount).toBeGreaterThan(beforeCount + 30);
   });
 
   it("kintsugi acceptance: plate well normals roll instead of a flat polar facet", () => {
