@@ -41,7 +41,9 @@ import {
   setGlazeIslandUv,
   setGlazeMugWallChart,
   setGlazeStripUvTransform,
+  setFootClayGate,
 } from "./glaze-island-shader";
+import { footClayGateFromSurfaces } from "./foot-clay";
 import {
   defaultCameraOffset,
   framedCameraScale,
@@ -549,6 +551,7 @@ export class KintsugiSceneManager {
       specularIntensity: initialGlaze.specularIntensity,
     });
     attachGlazeIslandUvCompile(this.glazeMaterial);
+    setFootClayGate(this.glazeMaterial, footClayGateFromSurfaces(this.surfaces));
     // Raw bisque body exposed on the fracture walls: coarse clay grain.
     this.bisqueMaterial = new THREE.MeshStandardMaterial({
       color: new THREE.Color("#e6dcc8"),
@@ -949,6 +952,7 @@ export class KintsugiSceneManager {
       (glazeUPerRadian / Math.max(this.unwrapMaxRadius, 1e-6)) *
         (transform.stripRepeat ?? transform.repeat),
     );
+    setFootClayGate(material, footClayGateFromSurfaces(this.surfaces));
   }
 
   // Restore the built-in procedural detail maps and free any resident preset

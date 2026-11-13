@@ -25,6 +25,7 @@ const meshPhysicalFragment = `
 #include <normal_fragment_begin>
 #include <normal_fragment_maps>
 #include <clearcoat_normal_fragment_maps>
+#include <lights_physical_fragment>
 void main() {}
 `;
 

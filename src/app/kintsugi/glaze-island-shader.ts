@@ -1,4 +1,19 @@
-import { Vector2, type MeshPhysicalMaterial, type WebGLProgramParametersWithUniforms } from "three";
+import {
+  Color,
+  Vector2,
+  Vector4,
+  type MeshPhysicalMaterial,
+  type WebGLProgramParametersWithUniforms,
+} from "three";
+
+import {
+  footClayClearcoatAssign,
+  footClayColorHex,
+  footClayFragmentPrelude,
+  footClayNormalAssign,
+  footClayRoughnessAssign,
+  type FootClayGate,
+} from "./foot-clay";
 
 export const glazeStripUvAttribute = "aGlazeStripUv";
 export const glazeIslandAttribute = "aGlazeIsland";
@@ -28,6 +43,7 @@ type GlazeIslandMaterial = MeshPhysicalMaterial & {
     glazeIslandUv?: boolean;
     glazeMugWallChart?: boolean;
     glazeShader?: WebGLProgramParametersWithUniforms;
+    footClayGate?: FootClayGate;
     glazeStripOffset?: { x: number; y: number };
     glazeStripRepeat?: { x: number; y: number };
   };
@@ -38,7 +54,8 @@ type GlazeIslandMaterial = MeshPhysicalMaterial & {
 // bag per material; swapping programs orphans the island uniforms and reuses a
 // cached program without onBeforeCompile — that was the bowl↔plate leak when
 // channel flipped between uv and uv1 across form toggles.
-const glazeIslandProgramCacheKey = "glaze-island-uv-ramp-mix-handle-tri-soft-v11-mug-fillet";
+const glazeIslandProgramCacheKey = "glaze-island-uv-ramp-mix-handle-tri-soft-v12-foot-clay";
+const footClayColor = new Color(footClayColorHex);
 
 const vertexPars = /* glsl */ `
 attribute vec2 aGlazeStripUv;
@@ -181,6 +198,7 @@ vec4 glazeIslandTex(sampler2D tex, vec2 discUv, vec2 stripUv) {
 
   return mix(glazeBodyIslandTex(tex, discUv, stripUv), handleSample, handleMix);
 }
+${footClayFragmentPrelude}
 `;
 
 const mapFragment = /* glsl */ `
@@ -209,6 +227,7 @@ float roughnessFactor = roughness;
 	roughnessFactor *= texelRoughness.g;
 
 #endif
+${footClayRoughnessAssign}
 `;
 
 const normalFragmentMaps = /* glsl */ `
@@ -259,6 +278,7 @@ const normalFragmentMaps = /* glsl */ `
 	normal = perturbNormalArb( - vViewPosition, normal, dHdxy_fwd(), faceDirection );
 
 #endif
+${footClayNormalAssign}
 `;
 
 const clearcoatNormalFragmentMaps = /* glsl */ `
@@ -302,6 +322,30 @@ export function applyGlazeIslandShaderPatches(
   vertexShader: string,
   fragmentShader: string,
 ): { fragmentShader: string; vertexShader: string } {
+  let fragment = fragmentShader;
+
+  fragment = replaceOnce(
+    fragment,
+    "#include <uv_pars_fragment>",
+    `#include <uv_pars_fragment>
+${fragmentPars}`,
+  );
+  fragment = replaceOnce(fragment, "#include <map_fragment>", mapFragment);
+  fragment = replaceOnce(fragment, "#include <roughnessmap_fragment>", roughnessmapFragment);
+  fragment = replaceOnce(fragment, "#include <normal_fragment_begin>", normalFragmentBegin);
+  fragment = replaceOnce(fragment, "#include <normal_fragment_maps>", normalFragmentMaps);
+  fragment = replaceOnce(
+    fragment,
+    "#include <clearcoat_normal_fragment_maps>",
+    clearcoatNormalFragmentMaps,
+  );
+  fragment = replaceOnce(
+    fragment,
+    "#include <lights_physical_fragment>",
+    `#include <lights_physical_fragment>
+${footClayClearcoatAssign}`,
+  );
+
   return {
     vertexShader: replaceOnce(
       replaceOnce(
@@ -314,32 +358,7 @@ ${vertexPars}`,
       `#include <uv_vertex>
 ${vertexAssign}`,
     ),
-    fragmentShader: replaceOnce(
-      replaceOnce(
-        replaceOnce(
-          replaceOnce(
-            replaceOnce(
-              replaceOnce(
-                fragmentShader,
-                "#include <uv_pars_fragment>",
-                `#include <uv_pars_fragment>
-${fragmentPars}`,
-              ),
-              "#include <map_fragment>",
-              mapFragment,
-            ),
-            "#include <roughnessmap_fragment>",
-            roughnessmapFragment,
-          ),
-          "#include <normal_fragment_begin>",
-          normalFragmentBegin,
-        ),
-        "#include <normal_fragment_maps>",
-        normalFragmentMaps,
-      ),
-      "#include <clearcoat_normal_fragment_maps>",
-      clearcoatNormalFragmentMaps,
-    ),
+    fragmentShader: fragment,
   };
 }
 
@@ -387,8 +406,44 @@ export function attachGlazeIslandUvCompile(material: MeshPhysicalMaterial): void
     shader.uniforms.glazeMugWallChart = {
       value: glazeMaterial.userData.glazeMugWallChart ? 1 : 0,
     };
+    const footGate = glazeMaterial.userData.footClayGate;
+    shader.uniforms.footClayRadial = {
+      value: new Vector4(
+        footGate?.fullRadius ?? 0.2,
+        footGate?.fadeRadius ?? 0.24,
+        footGate?.contactY ?? 0,
+        footGate?.fullHeight ?? 0.04,
+      ),
+    };
+    shader.uniforms.footClaySpan = {
+      value: new Vector4(
+        footGate?.fadeHeight ?? 0.06,
+        footGate?.normalFull ?? -0.05,
+        footGate?.normalFade ?? 0.22,
+        1,
+      ),
+    };
+    shader.uniforms.footClayColor = { value: footClayColor };
     glazeMaterial.userData.glazeShader = shader;
   };
+}
+
+export function setFootClayGate(material: MeshPhysicalMaterial, gate: FootClayGate): void {
+  const glazeMaterial = material as GlazeIslandMaterial;
+
+  glazeMaterial.userData.footClayGate = gate;
+
+  const shader = glazeMaterial.userData.glazeShader;
+  const radial = shader?.uniforms.footClayRadial?.value;
+  const span = shader?.uniforms.footClaySpan?.value;
+
+  if (radial?.set) {
+    radial.set(gate.fullRadius, gate.fadeRadius, gate.contactY, gate.fullHeight);
+  }
+
+  if (span?.set) {
+    span.set(gate.fadeHeight, gate.normalFull, gate.normalFade, 1);
+  }
 }
 
 export function setGlazeStripUvTransform(

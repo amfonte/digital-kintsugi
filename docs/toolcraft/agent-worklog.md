@@ -93,6 +93,228 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 
 ## Decision Trail
 
+### Iteration - Restore the quieter unglazed foot
+
+- Request: Undo the most recent foot change. The roughness texture on the
+  clay became too prominent.
+- Task type: Renderer / glaze shader (Tier 3).
+- User-visible result: Bowl, mug, plate, and vase feet return to the previous
+  cream. Throw rings are a 5% color shift on both crest and trough, and the
+  groove is the screen-space bump again. The extra trough darkening and the
+  object-space ring normal are gone, so the grain no longer sits on a tilted
+  groove.
+- Source/reference checked: The prior foot shader in this session, before the
+  trough-darken pass. No new external material reference.
+- Reference inputs: None.
+- Docs/contracts read: workflow.md, decision-contract.md,
+  core/runtime-boundary.md, core/performance.md, renderer-technique.md,
+  component-rules.md, performance.md, acceptance-testing.md, systematic-debugging.
+- Contract rules applied: `workflow-required`, `renderer-technique-inventory`,
+  `acceptance-product-observable`, `canvas-no-app-ui`,
+  `performance-coverage-levels`.
+- Decision: Revert that one shader pass on the shared foot material. Keep the
+  fine grain, tooth, and concentric rings from the pass before it.
+- Alternatives rejected: Turning the new ring tilt down instead of removing
+  it. That would still leave the trough color and the grain bump on a tilted
+  base normal.
+- State/output mapping: `footClayThrow`, `footClayAlbedo`, and
+  `footClayHeight` on `vGlazeObjectPos`, mixed by the existing foot mask.
+  Ring height is back inside the screen-space normal. No new control.
+- Files changed: `src/app/kintsugi/foot-clay.ts`,
+  `src/app/kintsugi/glaze-island-shader.ts`,
+  `src/app/kintsugi-foot-clay.test.ts`, `docs/toolcraft/agent-worklog.md`.
+- Verification: `npx vitest run src/app/kintsugi-foot-clay.test.ts` — 3 passed.
+  Browser at http://127.0.0.1:3002, vase, glazed, X 170°: cream foot, fine
+  grain, shallow rings, shader compiled.
+- Skipped checks: `npm run verify:quick` and full `verify:perf` — restoring
+  the previous foot pass, no new geometry, export path, or viewport workload.
+- Risks: A close view of a small foot can wash the rings out again, which is
+  the look this undo puts back.
+
+### Iteration - Throw-ring troughs stay visible on a small foot
+
+- Request: The unglazed foot on smaller bases looked washed out. Try the
+  shared-material change: darker ring troughs in the clay color, and a ring
+  shadow that does not flatten when the foot fills the view.
+- Task type: Renderer / glaze shader (Tier 3).
+- User-visible result: Bowl, mug, plate, and vase feet use the same clay.
+  Throw-ring troughs darken to 85% of the cream at full strength. Crests stay
+  at the clay color. The groove shadow follows the ring slope in object space,
+  so a close view of a small foot still shows concentric bands. Fine grain
+  stays on the screen-space bump.
+- Source/reference checked: User stills of the bowl and mug feet marked washed
+  out, and the vase foot where the rings already read. Live bowl underside
+  after the change.
+- Reference inputs: User stills of the bowl, mug, and vase feet from this
+  pass. No new external material reference.
+- Docs/contracts read: workflow.md, core/runtime-boundary.md,
+  core/performance.md, decision-contract.md, renderer-technique.md,
+  acceptance-testing.md.
+- Contract rules applied: `workflow-required`, `renderer-technique-inventory`,
+  `acceptance-product-observable`, `canvas-no-app-ui`,
+  `performance-coverage-levels`.
+- Decision: One shader change for every vessel. Albedo darkens only negative
+  ring values (`trough * 0.15`). Ring normals use the analytic radial slope,
+  tilted in view space with axes transformed in the vertex shader. Grain and
+  tooth stay on `dFdx`/`dFdy`. Ring height is no longer added to that
+  derivative, so the groove is not shaded twice.
+- Alternatives rejected: A bowl/mug-only scale. Raising the shared screen
+  derivative, which would deepen the vase that already read well. Using
+  `normalMatrix` in the fragment shader, which is not declared there and
+  dropped the vessel.
+- State/output mapping: `footClayAlbedo` and `footClayRingNormal` on
+  `vGlazeObjectPos`, mixed by the existing foot mask. `vFootClayAxisX` and
+  `vFootClayAxisZ` carry the object axes into the fragment shader.
+- Files changed: `src/app/kintsugi/foot-clay.ts`,
+  `src/app/kintsugi/glaze-island-shader.ts`,
+  `src/app/kintsugi-foot-clay.test.ts`, `docs/toolcraft/agent-worklog.md`.
+- Verification: Vitest foot clay (3) and bowl gold freeze (4). Browser on
+  http://127.0.0.1:3002: shader compiles, bowl underside shows concentric
+  troughs. Mug and vase share that shader.
+- Skipped checks: `npm run verify:quick` and full `verify:perf` — same foot
+  pass, no new geometry, export path, or viewport workload.
+- Risks: Full-strength troughs are 15% darker. Quiet parts of the ring, where
+  the cluster mask is low, stay lighter than that. The vase groove is now this
+  stable tilt instead of the old screen derivative, so its contrast can differ
+  from the previous close-up.
+
+### Iteration - Fine unglazed foot with throw rings
+
+- Request: The unglazed foot looked blurry, with dark spots. It should read as
+  fine unglazed ceramic with subtle throw rings, like the BlenderKit Ceramic
+  Unglazed preview.
+- Task type: Renderer / glaze shader (Tier 3).
+- User-visible result: The foot stays cream `#F3EBDD`, without the soft brown
+  pits. Fine object-space tooth and concentric throwing rings show in the
+  albedo and the shaded normal. Clearcoat stays off inside the foot mask.
+  Bowl gold seams are unchanged.
+- Source/reference checked: User still of the plate foot with the spots
+  circled, and the BlenderKit Ceramic Unglazed sphere
+  (`fe12a880-08cb-4a41-84df-3cc687154854`). Live plate foot at X 160° and 178°.
+- Docs/contracts read: workflow.md, decision-contract.md,
+  core/runtime-boundary.md, core/performance.md, renderer-technique.md.
+- Contract rules applied: `workflow-required`, `renderer-technique-inventory`,
+  `acceptance-product-observable`, `canvas-no-app-ui`.
+- Decision: Keep the foot on the glaze shader. Drop the low-frequency pit
+  color. Drive rings from radius (the foot is a flat disc) with a little
+  wander, and keep grain and tooth at high frequency so the surface stays
+  sharp. Scale the screen-space height slope so the rings read under the
+  studio light.
+- Alternatives rejected: A downloaded texture (the reference is a small
+  procedural shader, and disc UVs pinch at the axis). Leaving the pit albedo
+  and only adding rings (the spots were the complaint). A second foot
+  material.
+- State/output mapping: `footClayThrow` / `footClayAlbedo` /
+  `footClayHeight` on `vGlazeObjectPos`, mixed by the existing foot mask.
+- Files changed: `src/app/kintsugi/foot-clay.ts`,
+  `src/app/kintsugi-foot-clay.test.ts`, `docs/toolcraft/agent-worklog.md`.
+- Verification: Vitest foot clay (3) and bowl gold freeze (4). Browser on
+  http://127.0.0.1:3002, plate, glazed, X 160° and 178°: cream foot, fine
+  grain, subtle concentric rings, no brown blotches.
+- Skipped checks: `npm run verify:quick` and full `verify:perf` — shader
+  constants on the existing foot path, not a performance complaint, and
+  scene.ts is already over the line budget.
+- Risks: Ring spacing is in world units, so a much smaller foot shows fewer
+  lines. Face-on light still softens the bump; the shallow albedo rings are
+  what keep them visible there.
+
+### Iteration - Foot clay ends at the flat base edge
+
+- Request: The unglazed foot was running past the flat edge of each vessel's
+  base rim. It should stop flush with that edge.
+- Task type: Renderer / glaze shader (Tier 3).
+- User-visible result: Bowl, plate, vase, and mug feet stay cream across the
+  recess and the flat bearing face, and return to glaze as soon as the
+  surface leaves that plane. The fillet and the wall are glaze.
+- Source/reference checked: Annotated stills of the bowl foot, plate rim,
+  vase foot, and mug base. Meridian samples of `outerAt` for all four forms.
+- Docs/contracts read: workflow.md, decision-contract.md,
+  core/runtime-boundary.md, renderer-technique.md, component-rules.md,
+  kintsugi-shared-crack-engine rule.
+- Contract rules applied: `workflow-required`, `renderer-technique-inventory`,
+  `acceptance-product-observable`, `canvas-no-app-ui`.
+- Decision: The foot gate's outer radius is the crossing where the bearing
+  face leaves the floor (rise above the contact or a normal past -0.94),
+  lerped between meridian samples. The fade past that radius is 0.0025, so
+  it sits on the corner. Height still covers the recess and does not climb
+  the lip. The mask stays radius × height × facing on the existing glaze
+  shader.
+- Alternatives rejected: Keeping the old lip window, which treated the
+  widest near-horizontal sample as the foot and then faded another
+  0.012–0.016 onto the wall. A facing-only cutoff, which would uncover the
+  inner fillet of the foot ring.
+- State/output mapping: `footClayGateFromSurfaces` still writes
+  `footClayRadial` / `footClaySpan`. No new control.
+- Files changed: `src/app/kintsugi/foot-clay.ts`,
+  `src/app/kintsugi-foot-clay.test.ts`,
+  `docs/toolcraft/agent-worklog.md`.
+- Verification: Vitest foot-clay edge case passed for bowl, plate, vase, and
+  mug. Bowl gold freeze 4/4. Browser at http://127.0.0.1:3002 with X near
+  160–175°: plate cream stops at the foot circle and the outer underside is
+  glaze; mug cream is the flat base and the wall is glaze; bowl cream is the
+  foot ring and the shoulder is glaze.
+- Skipped checks: `npm run verify:quick` and full `verify:perf` — post-first
+  working shader-gate change, scene.ts untouched, not a performance complaint.
+- Risks: The corner fade is one meridian step wide. A later profile edit that
+  moves the foot plane can shift the cream line with it.
+
+### Iteration - Unglazed cream foot on every vessel
+
+- Request: Off-white unglazed foot material in the recessed base of each
+  vessel, bleeding over the foot-ring lip onto the last flat before the body,
+  with visible roughness that is not stretched across the base. Bowl gold
+  seams must keep working.
+- Task type: Renderer / glaze shader (Tier 3).
+- User-visible result: Bowl, plate, vase, and mug feet render cream `#F3EBDD`
+  through the recess and outer foot lip, then return to the selected glaze on
+  the body and interior. Grain and pits are object-space, so the center of the
+  foot is not pinched. Clearcoat is removed only inside that mask. Bowl gold
+  seams are unchanged.
+- Source/reference checked: Annotated underside stills of the plate recess,
+  plate foot lip, vase foot rim, and mug foot rim. Profile samples from
+  `outerAt` / `innerAt` for all four forms.
+- Reference inputs: `image-ba82d43e-8ddc-44ac-884b-cc852f9a8c0c.jpg`,
+  `image-fbfe5e85-6336-4ff9-ac09-29d4daea412d.jpg`,
+  `image-d793ea36-37ff-4c51-b8aa-a913b8841f6b.jpg`,
+  `image-7b7ed943-b26d-4166-9812-f011e9b12220.png`.
+- Docs/contracts read: workflow.md, core/runtime-boundary.md,
+  core/performance.md, decision-contract.md, renderer-technique.md,
+  performance.md, component-rules.md, acceptance-testing.md,
+  kintsugi-shared-crack-engine rule, lathe-ring-budget skill.
+- Contract rules applied: `workflow-required`, `renderer-technique-inventory`,
+  `acceptance-product-observable`, `canvas-no-app-ui`.
+- Decision: Keep the foot on the existing glaze `MeshPhysicalMaterial` via
+  `onBeforeCompile`. A per-form gate (radius × height × underside normal)
+  drives one cached program. Noise is evaluated in object space at pit
+  frequency 22 and grain frequency 61, plus finer grit, and mixed into albedo,
+  roughness, and the shaded normal. The vase lip is the widest low part of
+  the foot, so the mask stays full through that roll and dies as the wall
+  turns upward.
+- Alternatives rejected: A second foot material or a vertex attribute (would
+  touch mesh rebuild and bowl gold geometry). Disc/polar UVs (pinch at the
+  axis). Radius-only, height-only, or downward-normal-only masks (each paints
+  the broad underside, the interior, or the vase wall). Editing fracture.ts,
+  seams.ts, seam-width.ts, or the gold material.
+- State/output mapping: `footClayGateFromSurfaces(surfaces)` on glaze attach
+  and in `syncGlazeFormTransforms` → `footClayRadial` / `footClaySpan`
+  uniforms → fragment mix on `vGlazeObjectPos`.
+- Files changed: `src/app/kintsugi/foot-clay.ts`,
+  `src/app/kintsugi/glaze-island-shader.ts`, `src/app/kintsugi/scene.ts`,
+  `src/app/kintsugi-foot-clay.test.ts`,
+  `src/app/kintsugi-mug-handle-triplanar.test.ts`,
+  `docs/toolcraft/agent-worklog.md`.
+- Verification: Vitest foot clay, bowl gold freeze (4/4, pole bead), plate
+  glaze UV, mug handle triplanar, glaze form freeze. Browser on
+  http://127.0.0.1:3002 at orientation X 180°: plate, vase, and mug undersides
+  show cream through the foot lip and glaze on the body; a struck bowl still
+  draws a continuous metallic gold seam and the interior stays glazed.
+- Skipped checks: `npm run verify:quick` — scene.ts, fracture.ts, and seams.ts
+  are already over the line budget from earlier work. Full `verify:perf` —
+  post-first-working shader change, not a performance complaint.
+- Risks: The vase lip is a short roll; a later profile edit can move the clay
+  line. Foot bump is subtle under a face-on underside light; the visible
+  roughness is the albedo grain.
+
 ### Iteration - Bowl/plate glazed pour mid-wall park at 2 wraps
 
 - Request: Keep 2-wrap glazed scale; move the pour line up to the annotated
