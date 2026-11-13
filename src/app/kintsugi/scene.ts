@@ -13,6 +13,7 @@ import {
   glazeUsesMugWallChart,
   type GlazePreset,
 } from "./glaze-library";
+import { finishPlateSeam } from "./plate-seam-finish";
 import { buildSeamGeometry, type SeamGeometrySource } from "./seams";
 import {
   addStudioLighting,
@@ -1682,9 +1683,10 @@ export class KintsugiSceneManager {
 
     this.seamGeometry?.dispose();
 
+    const seamRelief = this.settings.seamRelief * seamScale * 0.85;
     const source = buildSeamGeometry(this.surfaces, this.fracture.seamPaths, {
       gapHalf: seamChannelHalf,
-      relief: this.settings.seamRelief * seamScale * 0.85,
+      relief: seamRelief,
       seed: fractureSeed,
       // Repurposed "Width" control: generosity of the repair. Scales how fat
       // the gold pools at junctions/rim; tight runs stay a hairline regardless.
@@ -1693,6 +1695,10 @@ export class KintsugiSceneManager {
       // crack the shards opened (crack width == gold width, pooling at junctions).
       widthModel: this.fracture.widthModel,
     });
+
+    if (this.appliedVesselPreset === "plate") {
+      finishPlateSeam(source, this.surfaces, seamRelief);
+    }
 
     this.seamTotalVertices = source.totalVertexCount;
     this.seamRevealMax = source.revealMax || 1;

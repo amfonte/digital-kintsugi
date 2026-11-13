@@ -6,6 +6,7 @@ import {
   type FractureSettings,
   type ImpactPoint,
 } from "./kintsugi/fracture";
+import { finishPlateSeam, plateSeamFinLift } from "./kintsugi/plate-seam-finish";
 import { buildSeamGeometry } from "./kintsugi/seams";
 import { crackBranching, shardsPerStrike } from "./kintsugi/scene";
 import {
@@ -698,6 +699,55 @@ describe("kintsugi plate profile", () => {
 
     expect(covered).toBeGreaterThan(100);
     expect(proud / covered).toBeGreaterThan(0.85);
+  });
+
+  it("kintsugi acceptance: plate gold fins sink under the round cap", () => {
+    const plate = createVesselSurfaces("plate");
+    const relief = 0.0051;
+    const fracture = buildFracture(
+      plate,
+      struck(
+        {
+          branching: crackBranching,
+          density: shardsPerStrike,
+          gapHalf: 0.0055,
+          seed: 21,
+          width: 0.054,
+        },
+        [{ s: 0.28, theta: 0.4 }],
+      ),
+    );
+    const seams = buildSeamGeometry(plate, fracture.seamPaths, {
+      gapHalf: 0.0055,
+      relief,
+      seed: 21,
+      width: 0.054,
+      widthModel: fracture.widthModel,
+    });
+    const cap = Float32Array.from(seams.positions);
+
+    expect(plateSeamFinLift(seams, plate, relief)).toBeGreaterThan(0.012);
+
+    finishPlateSeam(seams, plate, relief);
+
+    expect(plateSeamFinLift(seams, plate, relief)).toBe(0);
+
+    let moved = 0;
+
+    for (let index = 0; index < cap.length; index += 3) {
+      const distance = Math.hypot(
+        seams.positions[index] - cap[index],
+        seams.positions[index + 1] - cap[index + 1],
+        seams.positions[index + 2] - cap[index + 2],
+      );
+
+      if (distance > 1e-6) {
+        moved += 1;
+      }
+    }
+
+    expect(moved).toBeGreaterThan(20);
+    expect(moved).toBeLessThan(seams.totalVertexCount * 0.08);
   });
 
   it("kintsugi acceptance: plate well normals roll instead of a flat polar facet", () => {

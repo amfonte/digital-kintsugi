@@ -93,6 +93,57 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 
 ## Decision Trail
 
+### Iteration - Bury plate gold wall fins under the cap
+
+- Request: Plate gold should read as round beads. Seams showed ridges along
+  the veins and sharp peaks where seams meet. Bowl gold stays the reference.
+- Task type: Renderer visual mismatch (Tier 3).
+- User-visible result: Plate seams in the well and across the foot are round
+  gold with smooth junctions. The sharp fins that stood out of the flat well
+  are gone. Bowl gold is unchanged.
+- Source/reference checked: User close-ups of plate well junctions and the
+  foot-ring pinch. Bowl vs plate seam meshes from the same strike settings.
+  `buildCrackFill` in `seams.ts`, which already squares the lip lateral
+  because a slanted chord stabs a fin through the rim.
+- Reference inputs: Two user screenshots with the ridges and junction peaks
+  marked.
+- Docs/contracts read: workflow.md, decision-contract.md,
+  core/runtime-boundary.md, core/performance.md, component-rules.md,
+  renderer-technique.md, systematic-debugging.
+- Contract rules applied: `workflow-required`, `renderer-technique-inventory`,
+  `acceptance-product-observable`, `canvas-no-app-ui`,
+  `performance-coverage-levels`.
+- Decision: Keep the shared bead builder. After it runs, and only for the
+  plate, pull wall corners that sit above the cap back under the crest.
+  On the bowl the inner-to-outer chord follows the surface normal, so those
+  corners stay in the crack (measured fin lift 0). On the plate the chord
+  slants (alignment falls to about 0.5 through the well) and the same corner
+  stands up 0.015–0.025 through the skin. That is the ridge and the junction
+  peak. The cap mesh is not moved.
+- Alternatives rejected: An `if (plate)` branch inside `seams.ts` or
+  `fracture.ts`. Editing the shared lateral would also move bowl walls.
+  Cloning `goldMaterial` does not change the mesh. Widening the bead would
+  hide the fin by making it fatter, not round.
+- State/output mapping: `vessel.form === "plate"` selects
+  `finishPlateSeam` after `buildSeamGeometry`. Relief is the same value the
+  seam builder receives. Bowl, vase, and mug skip the pass.
+- Files changed: `src/app/kintsugi/plate-seam-finish.ts`,
+  `src/app/kintsugi/scene.ts`, `src/app/kintsugi-plate-profile.test.ts`,
+  `docs/toolcraft/agent-worklog.md`.
+- Verification: `npx vitest run src/app/kintsugi-plate-profile.test.ts -t "plate gold fins"`
+  passed (fins above the cap drop to 0, and only the fin vertices move).
+  `npx vitest run src/app/kintsugi-bowl-gold-freeze.test.ts` 4/4.
+  Browser at http://127.0.0.1:3002: plate strike, well junction and foot at
+  X 160° read as round gold without the marked peaks. Bowl strike after the
+  form switch still pours a round bead.
+- Skipped checks: `npm run verify:quick` is still blocked by pre-existing
+  line budgets in `scene.ts`, `fracture.ts`, and `seams.ts`. Full
+  `verify:perf` is not required for this post-first-working visual fix.
+  The fin pass does not change fracture workload, viewport, or export size.
+- Risks: A polished bead still has a specular line down its crest. If that
+  line still reads as a crease in a closer view, the next pass is the cap
+  profile, not the wall. Vase and mug seams are still unfinished.
+
 ### Iteration - Restore the quieter unglazed foot
 
 - Request: Undo the most recent foot change. The roughness texture on the
