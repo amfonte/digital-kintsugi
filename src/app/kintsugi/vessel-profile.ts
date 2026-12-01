@@ -31,6 +31,10 @@ export type VesselMetrics = {
   meridianFromGrid?: (u: number) => number;
   thetaSegments?: number;
   sSegments?: number;
+  // Gold seam grid rows along the meridian. Omitted = the shared default, which
+  // is sized for a meridian about as long as the bowl's. A tall form stretches
+  // those rows until a bead is barely a row across and its dome blurs flat.
+  seamRowCount?: number;
 };
 
 export function vesselUvRadius(metrics: VesselMetrics): number {

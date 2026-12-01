@@ -14,6 +14,7 @@ import {
   type GlazePreset,
 } from "./glaze-library";
 import { finishPlateSeam } from "./plate-seam-finish";
+import { finishVaseSeam, seatVaseShards } from "./vase-seam-fins";
 import { buildSeamGeometry, type SeamGeometrySource } from "./seams";
 import {
   addStudioLighting,
@@ -401,6 +402,9 @@ export class KintsugiSceneManager {
   // Starts hidden: the vessel loads whole, with no gold anywhere on it.
   private seamReveal = 0;
   private seamTotalVertices = 0;
+  // Vase only: how far the shard skin sits inside the lathe profile, per
+  // profile sample, so the gold walls seat under the clay as built.
+  private vaseClaySag: Float32Array | undefined;
   private seamRevealMax = 1;
   // Exact front values at which the first gold appears and the last gold finishes
   // settling, measured off the geometry that actually renders, plus the sweep
@@ -1487,6 +1491,11 @@ export class KintsugiSceneManager {
       width: seamGoldWidth,
     });
 
+    this.vaseClaySag =
+      this.appliedVesselPreset === "vase"
+        ? seatVaseShards(this.fracture.shards, this.surfaces)
+        : undefined;
+
     const conformalFromRim =
       this.appliedVesselPreset === "vase" || this.appliedVesselPreset === "mug"
         ? this.radialGlazeDiscLookup?.conformalFromRim
@@ -1686,6 +1695,8 @@ export class KintsugiSceneManager {
 
     if (this.appliedVesselPreset === "plate") {
       finishPlateSeam(source, this.surfaces, seamGoldRelief);
+    } else if (this.appliedVesselPreset === "vase") {
+      finishVaseSeam(source, this.surfaces, seamGoldRelief, this.vaseClaySag);
     }
 
     this.seamTotalVertices = source.totalVertexCount;

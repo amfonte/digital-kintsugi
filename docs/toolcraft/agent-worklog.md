@@ -105,6 +105,160 @@ self-running turntable, with PNG/JPG and MP4/WebM export.
 
 ## Decision Trail
 
+### Iteration - Seat vase wall gold under the clay across the foot ring
+
+- Request: With the vase flipped and the base in view, cracks crossing the base edge show
+  ragged gold with loose flat flecks beside the bead.
+- User-visible result: Beads run cleanly over the foot ring; no flat wall-gold flakes sit
+  beside them on the ring's slopes.
+- Source/reference checked: User capture looking up at the base; matched five-strike
+  captures on the base at http://127.0.0.1:3002/ (Orientation X 180, orbit drag) with the
+  gold pass off, on, and fixed; a temporary gold tint by coverage, reverted, which showed the
+  flakes were crack-wall gold (coverage 0.03).
+- Root cause: The base is recessed inside a narrow foot ring that turns ~180 degrees between
+  s 0.11 and 0.14. The shard mesh chords that bend 4-5.6 mm inside the true profile, while
+  `seatWall` seated walls against the true profile, so they lay on top of the clay. Second,
+  `buryCapFins`' coarse 16-step skin search can land on the wrong side of the ring and parked
+  already-seated wall vertices at bury depth (+0.0016), above the clay.
+- Decision: `seatVaseShards` now also measures, per profile sample, how far the seated clay
+  skin sits inside the profile (skin-aligned faces only, widened 6 samples) and returns it;
+  scene.ts keeps it as `vaseClaySag` and passes it to `finishVaseSeam`, whose `seatWall`
+  seats to wallDisp + sag. The vase pass runs `buryCapFins` before `seatWall` so the exact
+  seat has the last word. plate-seam-finish.ts is unchanged.
+- Alternatives rejected: Refining the fracture grid at the foot (fracture.ts is frozen and
+  would move bowl/plate shards); changing buryCapFins (shared with the plate).
+- Not fixed: A clay tooth reaching into one junction just below the foot. With the clay
+  hidden the gold outline there is smooth, so the shard retreat leaves a point unretreated;
+  that is fracture.ts territory (frozen, would touch every vessel). Present before these passes.
+- State/output mapping: `vessel.form = vase` -> rebuildFracture -> seatVaseShards ->
+  vaseClaySag -> rebuildSeams -> finishVaseSeam -> seam wall positions.
+- Files changed: src/app/kintsugi/vase-seam-fins.ts, src/app/kintsugi/scene.ts,
+  src/app/kintsugi-vase-gold.test.ts.
+- Verification: New test "vase wall gold seats under the clay across the foot ring" (wall
+  above clay 0.0095 before, <0.0005 after); vase gold 5/5; bowl/plate/vase/vessel/glaze freeze
+  suites and performance product pass (76 tests); browser base and shoulder captures clean.
+
+### Iteration - Keep vase clay inside the foot when cracks cross it
+
+- Request: Cracks crossing the vase foot (seen with the vase flipped) show funky flakes,
+  more of them after several strikes.
+- User-visible result: No cream clay flakes stand past the base silhouette where gold
+  crosses the foot; the foot edge stays clean however many strikes land there.
+- Source/reference checked: User capture of the flipped vase (Orientation X 180); matched
+  four-strike captures at http://127.0.0.1:3002/ near the foot with the gold pass off/on,
+  and a temporary magenta tint of the gold, reverted after the capture, which showed the
+  flakes were clay, not gold.
+- Root cause: fracture.ts retreats each shard edge ~0.02 from the crack in the face's
+  tangent plane. The vase foot turns ~90 degrees within 0.01 of profile, so edges retreated
+  near it overshoot the corner and stand up to 0.013 outside the vase. Every crack across the
+  foot adds more.
+- Decision: Vase-only `seatVaseShards` (vase-seam-fins.ts), called from scene.ts after
+  buildFracture: any shard vertex outside the outer lathe profile is put on the nearest
+  profile point. Pure function of position, so a skin edge and its shared wall edge move
+  together and shards stay watertight. ~75 ms per strike (bucketed profile lookup).
+- Alternatives rejected: Projecting the retreat onto the surface inside fracture.ts (frozen
+  and would move bowl/plate shards); a plate-style foot fillet (the vase foot shape is
+  locked).
+- State/output mapping: `vessel.form = vase` -> rebuildFracture -> seatVaseShards -> shard
+  positions.
+- Files changed: src/app/kintsugi/vase-seam-fins.ts, src/app/kintsugi/scene.ts,
+  src/app/kintsugi-vase-gold.test.ts.
+- Verification: New test "vase clay stays inside the foot when cracks cross it" (worst lift
+  0.013 before, <0.0005 after); vase gold 4/4; bowl/plate/vase/vessel/glaze freeze suites and
+  performance product pass (71 tests). Bowl and plate do not call the pass.
+- Risks: A small clay notch at one junction edge and a ragged gold patch where a crack runs
+  along the base corner predate this pass and remain.
+
+### Iteration - Close vase junction holes after repeated strikes
+
+- Request: After several strikes, vase junctions show small holes in the gold.
+- User-visible result: Junction pools stay solid gold however many strikes land; the
+  shoulder fixes from the previous pass are kept.
+- Source/reference checked: User capture of a hole at a four-way junction; matched
+  four-strike captures at http://127.0.0.1:3002/ with the vase pass off, seating only, and
+  fixed; a temporary debug tint of the gold by coverage, reverted after the capture.
+- Root cause: `seatWall` found crack-wall vertices by coverage == 0.03. Cap coverage is the
+  field clamped to +/-0.03, so the deepest gold (junction pools) also reads 0.03. Seating
+  sank ~1800 pool vertices on a four-strike vase into the clay, which showed as holes at
+  junction centres. `remapCapUv` skipped the same vertices, leaving their hammer UVs unmapped.
+- Decision: The builder appends the walls after both cap grids. `firstWallVertex` walks back
+  from the end while coverage == 0.03 and faces == uv.y (wall depth w); `seatWall` touches
+  only that tail and `remapCapUv` only what comes before it. seams.ts is untouched.
+- Alternatives rejected: Exposing a wall-start count from seams.ts (frozen shared builder);
+  plugging the holes by skipping seating near junctions (would bring the wall strip back).
+- State/output mapping: `vessel.form = vase` -> finishVaseSeam -> seam positions/uvs.
+- Files changed: src/app/kintsugi/vase-seam-fins.ts, src/app/kintsugi-vase-gold.test.ts.
+- Verification: New test "vase junction pools stay solid gold after repeated strikes"
+  (4 strikes, 1800+ deep cap vertices unmoved); vase gold 3/3; freeze/plate/vase/bowl/
+  vessel-form/glaze-freeze suites pass; performance product 31/31. Only the vase-only file
+  changed, so bowl/plate buffers cannot move.
+- Risks: Relies on the builder emitting walls last; the test fails loudly if that changes.
+
+### Iteration - Smooth the vase shoulder-to-neck gold
+
+- Request: The vase seam climbing the shoulder to the neck shows a raised ridge down the
+  center; smooth it to match the seams on the lower body. Vase only.
+- User-visible result: The shoulder run reads as one round bead like the body veins. The
+  ridge, the flat strip of gold on the neck side, and loose flakes near the junction are gone.
+- Source/reference checked: User 180% shoulder screenshot; matched-strike captures at
+  http://127.0.0.1:3002/; a temporary debug tint of the gold by `faces` (outer cap / wall /
+  inner cap), reverted after the capture.
+- Root cause (three, each isolated by one test): (1) crack-wall corners stood 0.015-0.03 proud
+  of a cap that crests at ~0.004 on the shoulder (s 0.75-0.85); (2) the tint showed the flat
+  bright strip is crack WALL, not cap: the builder offsets wall rows along T x (outer -> inner
+  chord), which slants off the vase normal, so about half the wall top-row vertices sat up to
+  0.0045 above the clay beside the cap; (3) the remaining cross-stripes vanished with the gold
+  normal map off: cap uv.y is s, which spans 3.8 world on the vase (7.2 per unit s on the
+  shoulder) against 1.37 on the bowl, stretching the hammer map up to ~5x.
+- Decision: New vase-only pass `finishVaseSeam` (src/app/kintsugi/vase-seam-fins.ts), called
+  from scene.ts only when the form is `vase`: seat every wall vertex down to the builder's
+  `wallDisp` along the outer normal (keeping its sideways offset), remap cap uv.y to meridian
+  arc length in bowl units, then bury cap fins with `buryCapFins`, extracted verbatim from
+  `finishPlateSeam` so both vessels share it.
+- Alternatives rejected: Raising vase seam rows to 1280 (shoulder at the bowl's row density)
+  did not change the strip; reverted to 640. Burying fins deeper only exposed the wall strip.
+  Turning the gold normal map off would edit the shared bowl material and lose the hammer.
+- State/output mapping: `vessel.form = vase` -> finishVaseSeam -> seam positions/offsets/uvs.
+- Files changed: src/app/kintsugi/vase-seam-fins.ts (new), plate-seam-finish.ts (extract
+  `buryCapFins`, no behaviour change), scene.ts (vase call), vessel-grid.ts (comment),
+  src/app/kintsugi-vase-gold.test.ts (new), docs/toolcraft/agent-worklog.md.
+- Verification: Bowl and plate seam buffers for 4 strikes hash identical to the pre-session
+  baseline. New vase gold tests 2/2 (fin lift 0.012+ -> 0, wall lift 0.003+ -> <0.0002, uv
+  remap). Freeze/plate/vase/bowl/vessel-form/glaze-freeze 31/31; performance product 31/31;
+  tsc clean apart from the existing foot-clay test typing. Bowl struck in the browser: unchanged.
+- Skipped checks: Full `verify:perf` not required for this post-first-working vase-only pass.
+- Risks: Slight hammer texture still shows on the tightest shoulder curve, as on the bowl.
+  The vase pass adds ~0.1 s to a vase seam rebuild (one-off on strike). Mug gold unfinished.
+
+### Iteration - Round vase gold to bowl bead density
+
+- Request: Vase gold seams read flat compared with the bowl and plate. Fix the vase only.
+- User-visible result: Vase gold is a rounded bead with dark edges and a lit crest, like the
+  bowl. Torn white slivers and a floating fleck at the shoulder junction are gone.
+- Source/reference checked: User bowl/plate/vase screenshots; scratch vitest over a struck
+  bowl, plate, and vase (seed 21).
+- Root cause: The seam grid has a fixed 224 rows along the meridian. The vase meridian is
+  about 2.8x the bowl's, so rows were 0.017 world against the bowl's 0.006. A bead was about
+  1.5 rows across and the field blur flattened its dome. Measured outer-face normal tilt
+  p50 2.2 deg on the vase vs 11.2 deg on the bowl; bead height p50 -0.0007 (sunk) vs +0.0010.
+- Decision: Add the optional topology adapter field `VesselMetrics.seamRowCount`. `seams.ts`
+  reads it with the shared 224 as default, and only the vase sets it (`vaseSeamRowCount = 640`
+  in vessel-grid.ts). At 640 the vase measures 10.2-10.8 deg tilt and the bowl's bead height.
+- Alternatives rejected: Shader or normal faking in a vase post-pass (the untracked
+  `vase-seam-finish.ts` draft, not wired in); a coarse field cannot be re-domed afterward. A
+  global row increase would change bowl and plate gold.
+- State/output mapping: `vessel.form = vase` -> lathe metrics `seamRowCount` -> seam grid rows.
+- Files changed: src/app/kintsugi/seams.ts, vessel-profile.ts, vessel-lathe.ts,
+  vessel-grid.ts, docs/toolcraft/agent-worklog.md.
+- Verification: Bowl and plate seam buffers (positions, normals, offsets, coverage, reveal,
+  faces, uvs, index; 4 strikes) are byte-identical before/after. Freeze, plate, vase, bowl,
+  vessel-form, and glaze-freeze suites 31/31; kintsugi-performance-product 31/31. Vase seam
+  verts about 112k (budget 220k). Matched-strike browser A/B at http://127.0.0.1:3002/.
+- Skipped checks: Full `verify:perf` is not required for this post-first-working vase-only
+  pass; the product perf budget suite passed.
+- Risks: A crack climbing the steep vase shoulder to the neck still renders as a wide wavy
+  strip. That is a separate defect from row spacing. Mug gold is still unfinished.
+
 ### Iteration - Retire seam width and relief settings
 
 - Request: The seam width and relief sliders were removed earlier, so take their values out of the scene settings too.

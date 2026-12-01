@@ -256,7 +256,8 @@ export function buildSeamGeometry(
   // lip with the outer vein emerging from underneath it. Splitting the lip means
   // neither face laps over the other: each vein climbs its own skin, crosses its
   // own half of the rim, and they join at the top edge.
-  const faceDCoord = (1 - seamMinS) / faceRowCount;
+  const faceRows = surfaces.metrics.seamRowCount ?? faceRowCount;
+  const faceDCoord = (1 - seamMinS) / faceRows;
   // Rows spanning the FULL lip, outer edge -> inner edge. Each grid carries half.
   const rimExtraRows = 10;
   const rimHalfRows = rimExtraRows / 2;
@@ -1199,7 +1200,7 @@ export function buildSeamGeometry(
   buildGrid(
     lipSurface(outerLipT, surfaces.outerFast),
     lipPoint(outerLipT, surfaces.outerPoint),
-    faceRowCount + rimHalfRows + rimGuardRows,
+    faceRows + rimHalfRows + rimGuardRows,
     seamMinS,
     1 + rimHalfExtend,
     outerSegments,
@@ -1210,7 +1211,7 @@ export function buildSeamGeometry(
   buildGrid(
     lipSurface(innerLipT, surfaces.innerFast),
     lipPoint(innerLipT, surfaces.innerPoint),
-    faceRowCount + rimHalfRows + rimGuardRows,
+    faceRows + rimHalfRows + rimGuardRows,
     seamMinS,
     1 + rimHalfExtend,
     innerSegments,

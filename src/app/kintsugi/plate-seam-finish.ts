@@ -269,33 +269,17 @@ export function plateSeamFinLift(
   return maxLift;
 }
 
-// Pull plate wall corners that stab out of the skin back under the cap.
-// The shared builder offsets those corners along T × (inner - outer). On the
-// bowl that chord follows the surface normal, so the corner stays in the
-// crack. On the plate the chord slants and the same corner stands up through
-// the flat well as a ridge, and as a peak where seams meet. The cap mesh is
-// left where the builder put it.
-export function finishPlateSeam(
+// Pull wall corners that stab out of the skin back under the cap and mark
+// them in `moved`. The shared builder offsets those corners along
+// T × (inner - outer). Where that chord slants off the surface normal (the
+// plate well, the vase shoulder) the corner stands up through the bead as a
+// ridge. The cap mesh is left where the builder put it.
+export function buryCapFins(
   source: SeamGeometrySource,
   surfaces: VesselSurfaces,
   relief: number,
+  moved: Uint8Array,
 ): void {
-  // The crack wall steps ~0.025 across a corner only ~0.006 wide, so one edge
-  // chords through the ridge. Split, seat the outer row back on the skin, then
-  // split again: seating a folded vertex moves it by up to the fillet depth
-  // and the edge it leaves behind has to be split onto the fillet too.
-  // Chord-fairing that row pulls it further into the clay.
-  subdivideFootWall(source);
-  const firstSeat = seatFootOuterWall(source, surfaces, relief);
-
-  subdivideFootWall(source);
-  const seated = seatFootOuterWall(source, surfaces, relief);
-
-  for (let index = 0; index < firstSeat.length; index += 1) {
-    if (firstSeat[index]) {
-      seated[index] = 1;
-    }
-  }
   const crest = Math.max(0, relief) * capCrestFraction;
   const limit = crest + 0.0008;
   const bury = crest * 0.45;
@@ -329,8 +313,38 @@ export function finishPlateSeam(
     source.normals[vertex] = hit.nx;
     source.normals[vertex + 1] = hit.ny;
     source.normals[vertex + 2] = hit.nz;
-    seated[index] = 1;
+    moved[index] = 1;
   }
+}
+
+// Pull plate wall corners that stab out of the skin back under the cap.
+// The shared builder offsets those corners along T × (inner - outer). On the
+// bowl that chord follows the surface normal, so the corner stays in the
+// crack. On the plate the chord slants and the same corner stands up through
+// the flat well as a ridge, and as a peak where seams meet. The cap mesh is
+// left where the builder put it.
+export function finishPlateSeam(
+  source: SeamGeometrySource,
+  surfaces: VesselSurfaces,
+  relief: number,
+): void {
+  // The crack wall steps ~0.025 across a corner only ~0.006 wide, so one edge
+  // chords through the ridge. Split, seat the outer row back on the skin, then
+  // split again: seating a folded vertex moves it by up to the fillet depth
+  // and the edge it leaves behind has to be split onto the fillet too.
+  // Chord-fairing that row pulls it further into the clay.
+  subdivideFootWall(source);
+  const firstSeat = seatFootOuterWall(source, surfaces, relief);
+
+  subdivideFootWall(source);
+  const seated = seatFootOuterWall(source, surfaces, relief);
+
+  for (let index = 0; index < firstSeat.length; index += 1) {
+    if (firstSeat[index]) {
+      seated[index] = 1;
+    }
+  }
+  buryCapFins(source, surfaces, relief, seated);
 
   // The cap already follows the foot. Smooth its shading across the fillet
   // without moving it; moving it toward the chord is what opens the holes.
