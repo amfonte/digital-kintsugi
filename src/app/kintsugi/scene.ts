@@ -74,8 +74,6 @@ export type KintsugiSettings = {
   rotXDeg: number;
   rotYDeg: number;
   rotZDeg: number;
-  seamRelief: number;
-  seamWidth: number;
   vesselPreset: string;
   // Bumped by the Reset action; any change returns the vessel to pristine. It is
   // a counter rather than a state because resetting an already-reset vessel has
@@ -97,10 +95,6 @@ export const defaultKintsugiSettings: KintsugiSettings = {
   rotXDeg: 0,
   rotYDeg: 0,
   rotZDeg: 0,
-  // Seam relief/width were exposed as sliders; the values are now baked in at
-  // the dialed-in look (UI Relief = 1, Gold = 10) and the controls were removed.
-  seamRelief: 1,
-  seamWidth: 10,
   vesselPreset: defaultVesselPresetId,
   resetToken: 0,
 };
@@ -258,13 +252,16 @@ const vesselCenterYFallback = 0.37;
 // Bounding-sphere fallback when fracture meshes are not built yet.
 const vesselFitFallbackRadius = 1.05;
 // Hairline floor of the open channel between shards. The gold always covers at
-// least this; "generosity" (the Width control) then opens the crack — and the
-// gold that fills it — wider along each run and pools it open at junctions, via
-// the shared width model, so the gold fills the gap instead of painting over it.
+// least this; the generosity below then opens the crack — and the gold that
+// fills it — wider along each run and pools it open at junctions, via the
+// shared width model, so the gold fills the gap instead of painting over it.
 const seamChannelHalf = 0.0055;
-// World-units per "Gold" slider unit: the generosity fed to both the fracture
-// cutter (gap) and the gold seam builder (fill) so they stay coupled.
 const seamScale = 0.006;
+// Repair generosity, fed to both the fracture cutter (gap) and the gold seam
+// builder (fill) so they stay coupled. Baked from the retired Gold slider at 10.
+const seamGoldWidth = 10 * seamScale * 0.9;
+// Gold bead height above the clay. Baked from the retired Relief slider at 1.
+const seamGoldRelief = 1 * seamScale * 0.85;
 const shatterDurationSeconds = 1.15;
 const repairDurationSeconds = 0.95;
 // Beat the vessel holds at full spread before it gathers itself back together.
@@ -765,14 +762,6 @@ export class KintsugiSceneManager {
 
     if (next.vesselPreset !== previous.vesselPreset) {
       this.setVesselPreset(next.vesselPreset);
-    }
-
-    // Seam width now also drives the gap between shards (the gold fills a
-    // proportional channel), so the fracture skins must rebuild with it.
-    if (next.seamWidth !== previous.seamWidth) {
-      this.fractureDirty = true;
-    } else if (next.seamRelief !== previous.seamRelief) {
-      this.seamDirty = true;
     }
 
     if (next.resetToken !== this.appliedResetToken) {
@@ -1495,7 +1484,7 @@ export class KintsugiSceneManager {
       seed: fractureSeed,
       // Same generosity the gold uses, so the crack the shards open matches the
       // gold that fills it (see rebuildSeams' width below).
-      width: this.settings.seamWidth * seamScale * 0.9,
+      width: seamGoldWidth,
     });
 
     const conformalFromRim =
@@ -1683,21 +1672,20 @@ export class KintsugiSceneManager {
 
     this.seamGeometry?.dispose();
 
-    const seamRelief = this.settings.seamRelief * seamScale * 0.85;
     const source = buildSeamGeometry(this.surfaces, this.fracture.seamPaths, {
       gapHalf: seamChannelHalf,
-      relief: seamRelief,
+      relief: seamGoldRelief,
       seed: fractureSeed,
-      // Repurposed "Width" control: generosity of the repair. Scales how fat
-      // the gold pools at junctions/rim; tight runs stay a hairline regardless.
-      width: this.settings.seamWidth * seamScale * 0.9,
+      // Generosity of the repair. Scales how fat the gold pools at
+      // junctions/rim; tight runs stay a hairline regardless.
+      width: seamGoldWidth,
       // Shared model built by the fracture cutter: the gold fills exactly the
       // crack the shards opened (crack width == gold width, pooling at junctions).
       widthModel: this.fracture.widthModel,
     });
 
     if (this.appliedVesselPreset === "plate") {
-      finishPlateSeam(source, this.surfaces, seamRelief);
+      finishPlateSeam(source, this.surfaces, seamGoldRelief);
     }
 
     this.seamTotalVertices = source.totalVertexCount;

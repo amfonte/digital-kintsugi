@@ -6,9 +6,10 @@ This file records product decisions and the evidence behind them.
 
 Mode: product
 
-The app is the Digital Kintsugi visualizer: a procedural 3D porcelain vessel that
-shatters into Voronoi shards and is repaired with raised metallic gold seams,
-rendered live in three.js WebGL with turntable playback and PNG/video export.
+The app is the Digital Kintsugi visualizer: a procedural 3D ceramic vessel
+(bowl, plate, vase, or mug) that shatters where it is clicked and repairs itself
+with raised metallic gold seams. It renders live in three.js WebGL on a
+self-running turntable, with PNG/JPG and MP4/WebM export.
 
 ## Decisions
 
@@ -17,9 +18,11 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 - Decision: Custom three.js WebGL renderer (explicit `webgl2` context) drawing a
   procedural lathe-generated vessel (bowl/plate/vase), with the mug glaze taken
   from the evaluated Blender Mug shell so body and handle stay one manifold
-  mesh; per-shard fracture with bisque walls and swept gold seams; PMREM
-  RoomEnvironment reflections with ACES tone mapping and a baked contact-shadow
-  disc instead of shadow maps.
+  mesh; per-shard fracture with bisque walls and swept gold seams. Reflections
+  come from two PMREM environments: a studio cove for glaze and bisque, whose
+  softbox and dome emitters re-bake from the Lighting sliders, and a dedicated
+  neutral light box for the gold. Neutral tone mapping, and a baked
+  contact-shadow disc instead of shadow maps.
 - Reason: The request requires real mesh fracture (not textures), specular gold
   highlights, and an orbitable 3D object; only a WebGL scene renderer satisfies
   that, and baked shadows keep frame gaps inside budget on software WebGL.
@@ -30,16 +33,20 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 
 ### Timeline
 
-- Decision: Enable playback timeline (8 s loop). Playback progress drives the
-  turntable yaw (`turntableYaw(progress, easing)`), and video export derives its
-  frame timestamps from the same timeline so the exported turntable matches the
-  preview loop exactly.
-- Reason: The product has a canonical looping animation (the turntable) and a
-  turntable video export; a playback timeline is the contract surface for both.
-- Evidence: appSchema.panels.timeline in src/app/app-schema.ts, turntableYaw in
-  src/app/kintsugi/scene.ts, getKintsugiVideoFramePlan in
-  src/app/kintsugi/video-export.ts, appTransferMode loop proof rows in
-  src/app/app-acceptance-data.ts.
+- Decision: No timeline panel. The turntable is a fixed, self-running 22 s
+  loop (`turntableLoopSeconds` in scene.ts). Loop progress drives the yaw
+  through `turntableYaw(progress, easing)`. Auto-rotate and Easing sit in the
+  runtime Setup block (`placement: "setup"`). Video export renders exactly one
+  loop at the chosen FPS, so the clip matches the preview and stitches
+  seamlessly.
+- Reason: The turntable is ambient presentation, not an editable animation, so
+  there is no transport for the user to operate. Two framework acceptance gates
+  expect a timeline whenever Export Video exists. They fail by design, and the
+  app shipped uncertified by user decision.
+- Evidence: the comment where `panels.timeline` is omitted in
+  src/app/app-schema.ts, `turntableLoopSeconds` and `turntableYaw` in
+  src/app/kintsugi/scene.ts, and `getKintsugiVideoFramePlan(turntableLoopSeconds, fps)`
+  in src/app/kintsugi/video-export.ts.
 
 ### Layers
 
@@ -50,16 +57,19 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 
 ### Controls
 
-- Decision: Group controls by product entity and workflow stage: Vessel (form
-  picker), Glaze,
-  Fracture (with the Reset vessel action; breaking itself is a canvas click on
-  the bowl, not a control), Gold Seam, Turntable,
-  Orientation, Background, Image Export, Video Export, plus sticky export
-  actions. Fracture density uses a discrete slider (24 markers) because each
-  step is a distinct shard-count workload.
-- Reason: Each section maps to a visible region of the output; fracture inputs
-  rebuild geometry while glaze/seam/orientation inputs are material or transform
-  updates, and the grouping keeps that cost boundary legible.
+- Decision: Group controls by product entity and workflow stage: Turntable
+  (Auto-rotate and Easing, in the Setup block), Vessel (form picker), Glaze
+  (glaze picker), Fracture (only the Reset vessel action; breaking is a click on
+  the vessel, not a control), Lighting (Key, Fill, Softbox, Ambient dome,
+  Exposure, each a percentage of the tuned rig), Orientation (X/Y/Z),
+  Background, Image Export, Video Export (Format, Resolution, FPS), plus sticky
+  Export Video and Export PNG actions. There are no gold seam controls. Shard
+  count comes from strikes (4 per click, capped at 28 seeds). Seam width and
+  relief are fixed constants (`seamGoldWidth` and `seamGoldRelief` in scene.ts).
+- Reason: Each section maps to a visible part of the output. Form and fracture
+  changes rebuild geometry, while glaze, lighting, and orientation are material,
+  environment, or transform updates. The grouping keeps that cost boundary
+  legible.
 - Evidence: src/app/app-schema.ts sections, kintsugiTargets in
   src/app/kintsugi/kintsugi-values.ts, appControlSectionInventory in
   src/app/app-acceptance-data.ts.
@@ -67,12 +77,13 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 ### Export
 
 - Decision: PNG/JPG still export renders an offline export session (separate
-  renderer, own PMREM environment) at the selected export resolution; video
-  export encodes timeline-timed frames through WebCodecs VideoEncoder into
-  mp4-muxer/webm-muxer with a codec capability fallback chain.
+  renderer, own PMREM environment) at the selected export resolution (2K/4K/8K).
+  Video export renders one turntable loop at 24/30/60 FPS and encodes it through
+  WebCodecs VideoEncoder into mp4-muxer/webm-muxer, with a codec capability
+  fallback chain.
 - Reason: Render targets cannot cross WebGL contexts, so exports need their own
-  environment map; WebCodecs is the only in-browser path that hits the 8 s
-  export budget at 1080p while honoring timeline timing.
+  environment map. WebCodecs is the only in-browser path fast enough to encode a
+  full loop at 1080p with exact frame timestamps.
 - Evidence: src/app/kintsugi/png-export.ts, src/app/kintsugi/video-export.ts,
   createExportSession in src/app/kintsugi/scene.ts, export scenarios in
   src/app/app-performance.ts.
@@ -80,8 +91,9 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
 ### Performance
 
 - Decision: Render-on-demand tick loop (render only on state, transition, or
-  camera change), renderScale default 1, no shadow-map passes, no clearcoat,
-  bounded fracture rebuild (≤28 shards, 144×64 param grid), and wall-clock
+  camera change), fixed renderScale 2 (the runtime control is disabled), no
+  shadow-map passes, no clearcoat, a bounded fracture rebuild (≤28 shards on a
+  200×72 parameter grid), and wall-clock
   anchored transitions so animations complete on time under slow rendering.
 - Reason: The verification browser uses software WebGL (~70 ms per 1080p frame
   measured); staying inside the 120 ms frame-gap cap requires shedding every
@@ -92,6 +104,23 @@ rendered live in three.js WebGL with turntable playback and PNG/video export.
   software WebGL).
 
 ## Decision Trail
+
+### Iteration - Retire seam width and relief settings
+
+- Request: The seam width and relief sliders were removed earlier, so take their values out of the scene settings too.
+- Task type: Dead-input cleanup in the renderer (Tier 2). Output is unchanged.
+- User-visible result: None intended. Plate and bowl fractures and gold look the same as before (user-confirmed in the browser after a dev server restart and a hard reload).
+- Source/reference checked: Every `seamWidth`, `seamRelief`, `seam.width`, and `seam.relief` reference in `src/app` and `e2e`. No schema control writes those targets.
+- Reference inputs: The live plate and bowl, struck and repaired, at the default form and glaze.
+- Docs/contracts read: AGENTS.md, plus the schema and worklog sections for controls.
+- Contract rules applied: `controls-product-coverage` (no hidden state without a control), `persistence-policy-explicit`.
+- Decision: Replace the two settings fields with the module constants `seamGoldWidth = 10 * seamScale * 0.9` and `seamGoldRelief = 1 * seamScale * 0.85` in scene.ts. These are the same expressions in the same evaluation order, so they produce the same floating-point values. Remove the settings fields, their defaults, the change detection in `applySettings`, the `seam.width`/`seam.relief` targets and readers in kintsugi-values.ts, and the effect dependencies in kintsugi-canvas.tsx.
+- Alternatives rejected: Keeping hidden settings fields with no control. They let a stale localStorage value from the old sliders silently change gold width for one browser.
+- State/output mapping: The fracture cutter `width` and the gold builder's `width`/`relief` (including `finishPlateSeam`) now read the constants. No runtime state affects them.
+- Files changed: `src/app/kintsugi/scene.ts`, `src/app/kintsugi/kintsugi-values.ts`, `src/app/kintsugi/kintsugi-canvas.tsx`, `docs/toolcraft/agent-worklog.md`. The summary decisions above (Renderer, Timeline, Controls, Export, Performance) were also corrected to match the current app.
+- Verification: `npx vitest run src/app/kintsugi` — 16 files, 112 tests passed, including the plate gold and bowl gold freeze tests. Browser at http://127.0.0.1:3002: plate and bowl strike and repair correctly. A broken-looking plate frame seen right after the edit was a hot-reload artifact and cleared after `npm run dev:restart` and a hard reload.
+- Skipped checks: Full `verify:perf` is not required for this post-first-working non-performance edit; fracture and seam workload are unchanged.
+- Risks: Browsers that saved a non-default seam value from the old sliders now get the baked defaults. `tsc` reports a type-declaration error in the untouched `src/app/kintsugi-foot-clay.test.ts` (three.js shader subpath import).
 
 ### Iteration - Seat plate gold on the foot fillet
 
