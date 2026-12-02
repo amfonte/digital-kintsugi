@@ -122,6 +122,44 @@ describe("kintsugi mug fracture", () => {
     expect(throughHole).toBe(true);
   });
 
+  it("kintsugi acceptance: a crack through the handle hole does not always loop under the lower root", () => {
+    // The lower root leaves with the handle, so a crack through the hole has
+    // to close its chunk somewhere. Each strike styles that chunk: some close a
+    // loop under the root, others run the outline down over the foot onto the
+    // base, so it reads from the side as a crack passing straight on.
+    const mug = createVesselSurfaces("mug");
+    const wrap = (theta: number) => theta - 2 * Math.PI * Math.round(theta / (2 * Math.PI));
+    let loops = 0;
+    let runsOff = 0;
+
+    for (const impact of [
+      { s: 0.45, theta: -0.75 },
+      { s: 0.45, theta: -0.5 },
+      { s: 0.45, theta: -0.3 },
+      { s: 0.73, theta: -0.3 },
+      { s: 0.45, theta: 0.3 },
+      { s: 0.6, theta: 0.3 },
+    ]) {
+      const points = struckMug([impact]).seamPaths.flatMap((path) => path.points);
+      const heightAt = (s: number) => mug.outerPoint(0, s).y;
+      const throughHole = points.some(
+        (point) => Math.abs(wrap(point.theta)) < 0.1 && heightAt(point.s) > 0.36 && heightAt(point.s) < 0.5,
+      );
+      const onBase = points.some((point) => Math.abs(wrap(point.theta)) < 0.6 && heightAt(point.s) < 0.03);
+
+      expect(throughHole).toBe(true);
+
+      if (onBase) {
+        runsOff += 1;
+      } else {
+        loops += 1;
+      }
+    }
+
+    expect(loops).toBeGreaterThan(0);
+    expect(runsOff).toBeGreaterThan(0);
+  });
+
   it("kintsugi acceptance: mug strikes never leave a hollow island ring", () => {
     // This strike used to ring the lower handle root: the handle's own chunk,
     // sealed off by a crack through the hole, read as a gold loop joined to

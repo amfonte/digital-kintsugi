@@ -204,6 +204,14 @@ const keepOutSeedReach = 0.2;
 const keepOutPullFade = 0.12;
 // Arc over which the pull returns past each edge of the window between roots.
 const keepOutWindowFade = 0.06;
+// The lower root's chunk is styled per strike (hashed from the impact, so a
+// later strike never moves an earlier crack). With one fixed pull, every crack
+// through the hole closed the same rounded loop under the lower root. Each
+// strike now scales that pull's reach (a tight bite up to a chunk that runs on
+// to meet the impact's other cracks) and may let it continue below the root
+// over the foot, so the outline sometimes runs down off the wall instead.
+const lowerReachRange = [0.1, 0.6] as const;
+const lowerDropChance = 0.55;
 
 function warpPoint(
   point: { x: number; y: number; z: number },
@@ -780,6 +788,14 @@ export function buildFracture(
   // so the outline meets the lip square. It is also off in the window between
   // the roots, which would otherwise always fill with the handle piece.
   let keepOutPull: Float64Array | null = null;
+  // Each root's zone alone, plus the pull's
+  // fade-in arc below that root and the per-row window factor, so each strike
+  // can restyle the lower chunk (see lowerStyleFor).
+  let keepOutLower: Float64Array | null = null;
+  let keepOutUpper: Float64Array | null = null;
+  let keepOutWindow: Float64Array | null = null;
+  let arcRowsShared: Float64Array | null = null;
+  let lowerArcLow = 0;
 
   if (surfaces.handle === true) {
     const rowNearestY = (y: number): number => {
@@ -833,6 +849,10 @@ export function buildFracture(
     const lowest = handlePatches[0];
     const upper = handlePatches[handlePatches.length - 1];
     keepOut = new Float64Array(vertexTotal);
+    keepOutLower = new Float64Array(vertexTotal);
+    keepOutUpper = new Float64Array(vertexTotal);
+    arcRowsShared = arcRows;
+    lowerArcLow = lowest.arcLow;
 
     for (let j = 0; j <= S; j += 1) {
       const outer = surfaces.outerPoint(0, meridian(j / S));
@@ -868,12 +888,17 @@ export function buildFracture(
         }
 
         keepOut[j * T + i] = zone - bulge;
+        keepOutLower[j * T + i] =
+          mugHandleKeepOutDistance(lowest, i * dTheta, radius, arcRows[j]) - bulge;
+        keepOutUpper[j * T + i] =
+          mugHandleKeepOutDistance(upper, i * dTheta, radius, arcRows[j]) - bulge;
       }
     }
 
     // Middle of the upper root: always inside a zone, never in the window.
     keepOutAnchor = rowNearestY((upper.yLow + upper.yHigh) / 2) * T;
     keepOutPull = new Float64Array(S + 1);
+    keepOutWindow = new Float64Array(S + 1);
 
     for (let j = 0; j <= S; j += 1) {
       const smooth = (t: number): number => {
@@ -894,6 +919,7 @@ export function buildFracture(
       }
 
       keepOutPull[j] = rise * fall * window;
+      keepOutWindow[j] = fall * window;
     }
   }
 
@@ -901,6 +927,22 @@ export function buildFracture(
   // pushed back around the impacts of this generation and earlier only, so a
   // later strike never moves a crack an earlier one already cut.
   const impactPoints = settings.impacts.map((impact) => surfaces.midpointAt(impact.theta, impact.s));
+  const lowerStyles = settings.impacts.map((impact) => {
+    const ix = Math.round(impact.theta * 100003);
+    const iy = Math.round(impact.s * 100019);
+    const [low, high] = lowerReachRange;
+    const reach = low * Math.pow(high / low, hash3(ix, iy, 11, settings.seed));
+    // Arc below the root's patch over which the pull still reaches. 0 stops it
+    // at the root (a closed loop under it); a full drop runs it on down over
+    // the foot onto the base, so the outline leaves the wall and closes
+    // underneath, reading from the side as a crack that passes straight on.
+    const drop =
+      hash3(ix, iy, 23, settings.seed) < lowerDropChance ? lowerArcLow + keepOutPullFade : 0;
+
+    return { drop, reach };
+  });
+
+
   const handleSeedDistanceAt = (id: number, generation: number): number => {
     if (!keepOut) {
       return Number.POSITIVE_INFINITY;
@@ -910,15 +952,8 @@ export function buildFracture(
       return 0;
     }
 
-    const pull = keepOutPull ? keepOutPull[Math.floor(id / T)] : 1;
-
-    if (pull <= 0) {
-      return Number.POSITIVE_INFINITY;
-    }
-
-    const point = surfaces.midpointAt((id % T) * dTheta, meridian(Math.floor(id / T) / S));
-    const reach = keepOut[id] / keepOutSeedReach;
-    const toZone = keepOut[id] * keepOutSeedStretch * (1 + reach * reach);
+    const row = Math.floor(id / T);
+    const point = surfaces.midpointAt((id % T) * dTheta, meridian(row / S));
     let toImpact = Number.POSITIVE_INFINITY;
 
     for (let index = 0; index <= generation && index < impactPoints.length; index += 1) {
@@ -930,7 +965,38 @@ export function buildFracture(
       );
     }
 
-    return (toZone + Math.max(0, toZone - toImpact)) / pull;
+    // One root as a seed: quadratic growth past `reach`, backed off around the
+    // impacts, divided by the row's pull (0 = no pull).
+    const asSeed = (distance: number, reach: number, pull: number): number => {
+      if (pull <= 0) {
+        return Number.POSITIVE_INFINITY;
+      }
+
+      const ratio = distance / reach;
+      const toZone = distance * keepOutSeedStretch * (1 + ratio * ratio);
+
+      return (toZone + Math.max(0, toZone - toImpact)) / pull;
+    };
+    const pull = keepOutPull ? keepOutPull[row] : 1;
+    const style = lowerStyles[Math.min(generation, lowerStyles.length - 1)];
+
+    if (!keepOutUpper || !keepOutLower || !keepOutWindow || !arcRowsShared || !style) {
+      return asSeed(keepOut[id], keepOutSeedReach, pull);
+    }
+
+    // Upper root keeps the fixed pull. The lower root takes this strike's
+    // reach, with its pull fading in from `drop` below the root instead of at
+    // the root's bottom edge.
+    const lowerPull =
+      keepOutWindow[row] *
+      smooth(
+        Math.min(1, Math.max(0, (arcRowsShared[row] - (lowerArcLow - style.drop)) / keepOutPullFade)),
+      );
+
+    return Math.min(
+      asSeed(keepOutUpper[id], keepOutSeedReach, pull),
+      asSeed(keepOutLower[id], style.reach, lowerPull),
+    );
   };
 
   // `parent` maps each cell to the cell it was split out of by the generation

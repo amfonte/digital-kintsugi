@@ -2944,6 +2944,42 @@ self-running turntable, with PNG/JPG and MP4/WebM export.
   so. `nearbyCrackReach` only decides ray count, so a wrong value costs legibility,
   not accuracy. Line budgets in fracture.ts (now 2404/1000) were already over.
 
+
+### Iteration 7 - Mug cracks through the handle hole no longer always loop
+
+- Request: a crack through the mug handle always made the same loop around the
+  bottom; make it more random and sometimes just pass through.
+- Task type: fracture behavior iteration (Tier 3, renderer workload unchanged).
+- Reference inputs: user screenshot of the mug with the loop marked in red.
+- Docs/contracts read: AGENTS.md verification tiers; workflow.md routing as in
+  earlier iterations.
+- Decision: per-strike style for the lower root's zone-as-seed pull (reach and
+  optional drop over the foot), hashed from the impact.
+- User-visible result: a crack through the mug handle's hole no longer always
+  closes the same rounded gold loop under the lower root. Each strike styles the
+  lower root's chunk: its pull reach is scaled 0.1-0.6 (a tight bite up to a
+  chunk that meets the impact's other cracks), and about half the strikes let the
+  pull run on over the foot onto the base, so from the side the crack passes
+  straight on down off the wall.
+- Source/reference checked: user screenshot of the loop; flat (theta, s) seam
+  plots of 18 strikes around the handle before and after.
+- Contract rules applied: renderer-technique-inventory (fracture-only change, no
+  new pass); acceptance-product-observable (new mug fracture test).
+- Alternatives rejected: breaking the strap with its own gold seam (most work)
+  and splitting the strap invisibly (tears open during the scatter beat); the
+  user chose varying the chunk.
+- State/output mapping: the style is hashed from each impact, so a later strike
+  never moves an earlier crack. Upper root pull unchanged.
+- Files changed: src/app/kintsugi/fracture.ts, src/app/kintsugi-mug-fracture.test.ts.
+- Verification: mug + vessel vitest 17/17; a 118-strike gap sweep shows no
+  closed rings (the old code had one) and a new worst pinch of 0.00019 on the
+  inner floor corner of one strike (old worst 0.00029); headless Chromium mug
+  strikes beside the handle.
+- Skipped checks: full `verify:perf` is not required for this post-first-working
+  non-performance edit.
+- Risks: drop-style outlines cross the inner floor corner at a slant; one strike
+  in the sweep pinches the gap to 0.00019 there (inside the mug, near the base).
+
 ## Evidence
 
 - Source reviewed: user prompt requirements and supplied kintsugi bowl
