@@ -2980,6 +2980,61 @@ self-running turntable, with PNG/JPG and MP4/WebM export.
 - Risks: drop-style outlines cross the inner floor corner at a slant; one strike
   in the sweep pinches the gap to 0.00019 there (inside the mug, near the base).
 
+### Iteration 8 - Bowl gold where seams cross the foot ring
+
+- Request: clean up the bowl's gold where seams converge over the base rim
+  (foot ring); bowl only, the vase, mug and plate must not change.
+- Task type: seam geometry post-pass (Tier 3, bowl renderer output only).
+- Reference inputs: user screenshot of the struck bowl base with the foot-ring
+  junction circled.
+- Docs/contracts read: AGENTS.md verification tiers; workflow.md routing as in
+  earlier iterations; the seam-foot skill's vase/plate seat rules.
+- Decision: a bowl-only post-pass after the shared builder (bowl-seam-seat.ts),
+  plus a fix so the bowl branches run on the start-up bowl.
+- User-visible result: where seams cross the foot ring the gold is one smooth
+  bead. The thin gold blade under junctions, the dark crumpled lumps, the kink
+  where a bead climbs the ring and the jagged straight-sided lobes along the
+  gold's edge are gone. Gold elsewhere on the bowl is unchanged (upright view
+  differs only at the base).
+- Source/reference checked: headless Chromium, bowl turned base-up (Orientation
+  X -140), three strikes around the ring, captured with the bowl passes off and
+  on; diagnostic renders with walls, cap, all gold, or the cap edge lifted.
+- Root causes: (1) the bowl branches in scene.ts tested appliedVesselPreset,
+  which is null for the form the constructor builds, so no bowl pass ever ran
+  on the default bowl; (2) the shared builder offsets the cap along the ideal
+  arc's normal, 25-50 deg off the real skin across the ring; (3) the cap's edge
+  is sunk 0.0014 under the skin, and on the ring's two creases (s ~0.11, ~0.18)
+  the shards' flat facets stand up to 0.0023 proud of the curved skin, so they
+  cut the edge and the outline follows facet edges.
+- Contract rules applied: renderer-technique-inventory (post-pass on existing
+  seam buffers, no new render pass); acceptance-product-observable (new bowl
+  cap acceptance test).
+- Alternatives rejected: more seam rows for the bowl (672 adds tears and
+  striations at the junction); a fillet under the cap (no visible change); a
+  uniform cap lift (would raise the whole bead); editing the shared seams.ts
+  (would change the other vessels).
+- State/output mapping: seatBowlCap re-aims base cap vertices (s < 0.23) along
+  a smoothed true normal, keeps each vertex's displacement, adds an edge lift
+  of 0.0025 across s 0.085-0.205 that tapers to zero at the crest, and rebuilds
+  cap normals with the builder's stencil. seatBowlShards and seatBowlWall (from
+  the earlier pass) now actually run. isDefaultOrBowl() falls back to the
+  default form id, as other bowl checks in scene.ts already did.
+- Files changed: src/app/kintsugi/bowl-seam-seat.ts (new), src/app/kintsugi/
+  scene.ts, src/app/kintsugi/vase-seam-fins.ts (export firstWallVertex only),
+  src/app/kintsugi-bowl-gold-seat.test.ts (new).
+- Verification: bowl gold seat 3/3 (stencil reproduces the builder to 1e-6;
+  worst cap normal error 42.6 -> 5.7 deg; crease edge vertices -0.00017 ->
+  at least +0.00104 above the skin; crest drift 5e-6; nothing above s 0.25,
+  no wall and no inner-face vertex moves) and bowl gold freeze 4/4. App vitest
+  343/348; the 5 failures were 2 caused by a temporary debug patch present
+  during that run (both pass on rerun) plus the 3 known gates (2 base-coverage
+  acceptance, 1 worklog entry from another session). About 65 ms per seam
+  rebuild.
+- Skipped checks: full `verify:perf` is not required for this post-first-working
+  non-performance edit.
+- Risks: the edge lift is sized from the measured facet height (0.0023); a much
+  coarser shard tessellation on the ring could poke through again.
+
 ## Evidence
 
 - Source reviewed: user prompt requirements and supplied kintsugi bowl

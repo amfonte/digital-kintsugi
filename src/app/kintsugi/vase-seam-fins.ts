@@ -16,7 +16,7 @@ const bowlMeridianLength = 1.3672;
 // (junction pools) also sits at 0.03, and seating those sank the junction
 // centres into the clay as holes after a few strikes. Walk back from the end
 // while both hold; the first vertex of that tail is the first wall vertex.
-function firstWallVertex(source: SeamGeometrySource): number {
+export function firstWallVertex(source: SeamGeometrySource): number {
   let start = source.totalVertexCount;
 
   while (

@@ -13,6 +13,7 @@ import {
   glazeUsesMugWallChart,
   type GlazePreset,
 } from "./glaze-library";
+import { seatBowlCap, seatBowlShards, seatBowlWall } from "./bowl-seam-seat";
 import { finishPlateSeam } from "./plate-seam-finish";
 import { finishVaseSeam, seatPlateWall, seatVaseShards } from "./vase-seam-fins";
 import { buildSeamGeometry, type SeamGeometrySource } from "./seams";
@@ -811,6 +812,12 @@ export class KintsugiSceneManager {
     return defaultCameraOffset.clone().multiplyScalar(scale);
   }
 
+  // The bowl is the start-up form: the constructor builds it directly, so
+  // appliedVesselPreset stays null until the user picks a form.
+  private isDefaultOrBowl(): boolean {
+    return (this.appliedVesselPreset ?? defaultVesselPresetId) === "bowl";
+  }
+
   private setVesselPreset(presetId: string): void {
     if (presetId === this.appliedVesselPreset) {
       return;
@@ -1509,6 +1516,12 @@ export class KintsugiSceneManager {
         ? seatVaseShards(this.fracture.shards, this.surfaces)
         : undefined;
 
+    // Bowl only: the foot ring's tight turn leaves the same clay flakes. The
+    // bowl wobbles around theta, so it seats per theta (bowl-seam-seat.ts).
+    if (this.isDefaultOrBowl()) {
+      seatBowlShards(this.fracture.shards, this.surfaces);
+    }
+
     const conformalFromRim =
       this.appliedVesselPreset === "vase" || this.appliedVesselPreset === "mug"
         ? this.radialGlazeDiscLookup?.conformalFromRim
@@ -1719,6 +1732,12 @@ export class KintsugiSceneManager {
       // lumpy. The vase pass is generic over the revolved profile. No clay sag:
       // the mug glaze is the Blender shell, not retreated lathe shards.
       finishVaseSeam(source, this.surfaces, relief);
+    } else if (this.isDefaultOrBowl()) {
+      // Bowl only: re-aim the base cap along the true skin normal (the shared
+      // builder uses the ideal arc's, 25-50 deg off across the foot ring), then
+      // seat the crack-wall rows that ride up out of the clay beside it.
+      seatBowlCap(source, this.surfaces, relief);
+      seatBowlWall(source, this.surfaces, relief);
     }
 
     this.seamTotalVertices = source.totalVertexCount;
