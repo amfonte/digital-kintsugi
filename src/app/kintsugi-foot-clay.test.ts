@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// Three.js ships the physical shader as a JS string module with no types.
+// @ts-expect-error -- untyped ShaderLib JS
 import { fragment as meshPhysicalFragment, vertex as meshPhysicalVertex } from "three/src/renderers/shaders/ShaderLib/meshphysical.glsl.js";
 import { describe, expect, it } from "vitest";
 
