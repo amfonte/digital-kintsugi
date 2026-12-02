@@ -1,6 +1,7 @@
 import {
   discVesselSSegments,
   discVesselThetaSegments,
+  mugSeamRowCount,
   mugVesselSSegments,
   vaseSeamRowCount,
   vaseVesselSSegments,
@@ -474,6 +475,7 @@ export function createLatheVesselSurfaces(id: VesselPresetId): VesselSurfaces | 
     {
       ...metricsFrom(mugOuter, mugInner, "radial"),
       meridianFromGrid,
+      seamRowCount: mugSeamRowCount,
       sSegments: mugVesselSSegments,
     },
     0,

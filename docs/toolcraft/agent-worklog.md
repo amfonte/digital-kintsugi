@@ -105,6 +105,141 @@ self-running turntable, with PNG/JPG and MP4/WebM export.
 
 ## Decision Trail
 
+### Iteration - Let cracks curve around the mug handle instead of outlining a U
+
+- Request: Around the handle there is an obvious crack-free area whose edge reads as two ruled
+  lines; make it feel more organic.
+- User-visible result: Cracks near the handle bend around it on curved paths that differ per
+  break; the handle piece takes an irregular chunk of wall instead of always breaking out as
+  the same rounded rectangle, and a strike beside the handle still cracks where it landed.
+- Source/reference checked: User voice capture with an ink circle on the handle side; flat
+  (theta, y) seam-path plots of six impact sets near the handle; headless captures at
+  http://127.0.0.1:3002/ with orientation Y -45 (handle facing camera); a 16-case random
+  sweep of the nearest cross-shard glaze gap, old hard zone vs new.
+- Root cause: every strike near the handle forced the keep-out zone (a rounded rectangle
+  spanning y 0.10-0.77) to one owner, so the crack network always traced the zone outline:
+  two vertical sides and a flat bottom with right-angle corners.
+- Decision: in fracture.ts the zone now competes like one big seed: outside it a vertex joins
+  the handle's cell when `keepOut * 1.2 * (1 + (keepOut/0.15)^2)` (plus the excess over its
+  distance to any strike of that generation or earlier) beats its own seed distance. The
+  crossing solve and the crack-wall orientation use the same rule (walls now face the grid
+  end the higher shard owns). The pull fades out over 0.12 of meridian arc at the patch
+  bottom and below the rim, and the hard zone runs up through the rim, so the outline crosses
+  the foot corner and the lip head-on.
+- Rejected: a bigger edge wobble or outward noise bulge (still a U, and a larger clear area);
+  a fading bias toward the handle seed (pushed cracks further out); stretch 1.0-1.8 (swallowed
+  the wall a click beside the handle should crack); a hard push radius around impacts (cut
+  island chips); running the zone over the foot (fanned into a wedge across the base);
+  steeper pulls (acute junctions pinched the gap to zero at the rim).
+- State/output mapping: `vessel.form = mug` -> surfaces.handle -> keepOut / keepOutPull /
+  handleSeedDistanceAt -> resolveOwnership + crossing + segmentFaceNormal. Other forms have no
+  keepOut, so their paths are unchanged.
+- Files changed: src/app/kintsugi/fracture.ts, src/app/kintsugi/handle-mesh.ts (margin 0.06,
+  rim reach 0.2).
+- Verification: All 20 kintsugi suites / 122 tests pass, including the mug clean-channel and
+  handle-routing tests; tsc clean apart from the existing foot-clay test typing. Gap sweep:
+  worst pinch 0.0006 at an acute junction (old zone 0.0013); no flush meetings.
+- Risks: a strike inside the zone (on or right beside the handle roots) still cracks
+  elsewhere, as before; occasional narrow junction pinches remain.
+- Skipped checks: Full `verify:perf`; mug-only ownership change.
+
+### Iteration - Widen mug cracks so the gold reads as robust as the bowl's
+
+- Request: Mug gold reads thin next to the bowl, plate, and vase; widen the cracks.
+- User-visible result: Mug cracks open wider and the gold fills them as fuller beads.
+- Source/reference checked: User mug/bowl/plate screenshots; matched three-strike captures
+  at http://127.0.0.1:3002/ with the mug scale at 0.45, 0.65, and 0.8, then 0.75.
+- Decision: New exported `mugSeamScale = 0.75` in scene.ts replaces scaling by the body
+  radius (0.45) in `seamVesselScale()`. It scales crack gap, gold width, and relief together,
+  so the crack and the gold that fills it stay coupled. 0.8 started to pool heavily at
+  junctions; 0.65 was still slight.
+- State/output mapping: `vessel.form = mug` -> seamVesselScale -> buildFracture gap/width and
+  buildSeamGeometry gap/width/relief.
+- Files changed: src/app/kintsugi/scene.ts, src/app/kintsugi-mug-gold.test.ts,
+  src/app/kintsugi-mug-fracture.test.ts.
+- Verification: All 19 kintsugi suites / 121 tests pass; tsc clean apart from the existing
+  foot-clay test typing. Other forms keep scale 1.
+- Skipped checks: Full `verify:perf`; mug-only constant change.
+
+### Iteration - Break the mug cleanly and route cracks around the handle
+
+- Request: Mug shards fly apart with jagged sawtooth edges, and on reassembly the pieces
+  meet flush (faint white hairlines) with no gap before the gold fills it.
+- User-visible result: Mug shards have smooth retreated edges with cream crack faces, a
+  visible open channel shows before the gold flows in, and the handle stays whole: cracks
+  bend around it and it leaves with its own piece of wall.
+- Source/reference checked: User shatter and reassembly screenshots; headless captures at
+  http://127.0.0.1:3002/ with time slowed 10x (wrapped performance.now / rAF) through the
+  strike, front, handle-side, underside and three glazes; scratch vitest of the nearest
+  cross-shard glaze vertices on bowl, plate, vase, and mug.
+- Root cause: fracture.ts skipped the revolved-skin path for the mug and dealt whole Blender
+  shell triangles to shards by centroid. Edges were triangle staircases, not cut, and not
+  retreated, so neighbours shared vertices (0 gap) and the crack walls showed as hairlines.
+- Decision: The mug body uses the same lathe skin path as the vase (cut on smooth crack
+  curves, retreated, lip strips). Mug-only additions, all gated on `surfaces.handle`:
+  a keep-out zone (rounded rectangle in arc-length coordinates plus a low wobble, margin
+  0.09) is forced to the owner at its centre for every strike. Edges leaving it are cut on
+  its distance field, and its walls face the zone centre. Inside a grid-aligned patch
+  (|theta| <= 0.346, y 0.10-0.77), `mugHandlePatchTriangles` replaces the outer lathe skin with
+  the shell: strap whole, fillet clipped to the patch, blended onto the lathe over 0.035 at the
+  edge, interior dropped.
+- Alternatives rejected: Clipping the whole shell per shard (needs per-triangle crack
+  clipping and retreat on an arbitrary mesh); gold across the handle (needs a mesh-space gold
+  system); a height-based zone (y ~ 0 on the flat base leaked the zone into the base centre
+  and forced a starburst of cracks to the pole).
+- State/output mapping: `vessel.form = mug` -> buildFracture keep-out ownership + zone
+  crossings -> lathe skins outside the patch, shell patch in the handle shard -> shards and
+  seamPaths -> gold.
+- Files changed: src/app/kintsugi/fracture.ts, src/app/kintsugi/handle-mesh.ts
+  (appendMugShellGlaze replaced), src/app/kintsugi-mug-fracture.test.ts (new).
+- Verification: New tests "mug shards open a clean channel" (nearest cross-shard glaze
+  vertices 0.0039; bowl 0.0044) and "cracks route around the handle, strap one shard". All
+  19 kintsugi suites / 121 tests pass, including bowl gold freeze and glaze form freeze;
+  bowl, plate, and vase never enter the handle branches. tsc clean apart from the existing
+  foot-clay test typing.
+- Skipped checks: Full `verify:perf`; post-first-working mug-only pass (performance-product
+  suite passed).
+- Risks: Cracks cannot cross the rim or wall within ~30 deg of the handle. The zone outline
+  is a gentle curve, not a Voronoi bisector, so a crack hugging it is smoother than the rest.
+
+### Iteration - Bring mug gold in line with bowl, plate, and vase
+
+- Request: Revise the mug gold seams to match the bowl, plate, and vase, and assess whether
+  seams can pass through the handle.
+- User-visible result: Mug beads are in the bowl's proportion to the vessel and read as
+  round beads; the ridged, lumpy strips are gone.
+- Source/reference checked: Matched-strike headless captures at http://127.0.0.1:3002/
+  (Auto-rotate off, front and Y -60 views, underside X -130, rim X 40 / Y -150) of the mug
+  before/after, beside struck bowl and vase; scratch vitests (removed) measuring row spacing,
+  outer gold width, fin/wall lift, shell-vs-lathe standoff around the handle, and seam cost.
+- Root cause: (1) Gold is sized in world units for a body of radius 1. The mug body is 0.45
+  (maxRadius 0.77 is padded for the handle), so the same 0.038 bead read ~2.2x heavier.
+  (2) The mug has the vase shoulder defect: cap fins up to 0.018 and crack-wall rows up to
+  0.012 proud of the clay.
+- Decision: scene.ts `seamVesselScale()` returns `uvRadius` for the mug (1 elsewhere) and
+  scales gapHalf, gold width, and relief for both buildFracture and buildSeamGeometry. The
+  mug calls the generic lathe pass `finishVaseSeam` without clay sag (the mug glaze is the
+  Blender shell, not retreated lathe shards). `mugSeamRowCount = 448` keeps the bowl's ~6 rows
+  per bead.
+- Handle assessment: The shell's fillet stands 3-10 mm off the lathe at |theta| 12-16 deg
+  and 60-80 mm at the roots, while the bead crests at ~2-4 mm, so gold near the handle sinks
+  into the fillet and tapers out. Handle triangles are assigned to shards by cylindrical
+  (theta, y) projection with no cut or gap. Gold through the handle needs a separate
+  mesh-space gold system; reported to the user as a decision, not built.
+- Alternatives rejected: Scaling by padded maxRadius (0.77; still 1.7x heavy); 320 rows;
+  seatVaseShards on the mug (would pull the handle onto the lathe profile).
+- State/output mapping: `vessel.form = mug` -> seamVesselScale -> fracture gap + seam
+  width/relief; lathe metrics seamRowCount -> seam rows; rebuildSeams -> finishVaseSeam.
+- Files changed: src/app/kintsugi/scene.ts, vessel-grid.ts, vessel-lathe.ts,
+  src/app/kintsugi-mug-gold.test.ts (new), docs/toolcraft/agent-worklog.md.
+- Verification: New mug gold tests 2/2 (fin 0.007-0.018 -> 0, wall 0.006-0.012 -> <0.0002).
+  Bowl gold freeze, vase gold, plate/vase/mug profile, vessel-form, glaze-form freeze, mug
+  handle UV/triplanar, acceptance-product, performance-product: 101 tests pass. Bowl, plate,
+  and vase pass scale 1 and no new rows, so their buffers cannot move.
+- Skipped checks: Full `verify:perf`; post-first-working mug-only pass.
+- Risks: Five strikes build ~402k mug seam vertices (vase 418k, bowl 237k) in ~0.7 s per
+  strike. Gold still disappears under the handle fillet and roots.
+
 ### Iteration - Seat vase wall gold under the clay across the foot ring
 
 - Request: With the vase flipped and the base in view, cracks crossing the base edge show

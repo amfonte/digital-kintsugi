@@ -119,6 +119,11 @@ export const shardsPerStrike = 4;
 // cracks appeared but never how many, and at six shards spending more of the
 // ring on forks collapses the star into a single line.
 export const crackBranching = 35;
+// Gold is sized in world units for a body of radius 1 (bowl, plate, vase). The
+// mug body is 0.45 (uvRadius; maxRadius is padded for the handle). Scaling the
+// crack gap, gold width, and relief by the full 0.45 kept the bowl's proportion
+// but read thin on screen, so the mug keeps more of the bowl's absolute width.
+export const mugSeamScale = 0.75;
 
 // How far the shards fly apart at the top of the shatter beat, as a percentage
 // of the 1.7-unit scatter envelope. Baked at the old default: the spread is only
@@ -1472,6 +1477,10 @@ export class KintsugiSceneManager {
     }
   }
 
+  private seamVesselScale(): number {
+    return this.appliedVesselPreset === "mug" ? mugSeamScale : 1;
+  }
+
   private rebuildFracture(options?: { deferSeams?: boolean }): void {
     // Refit the mobile camera only on the first mesh build. Later rebuilds
     // (strikes) must keep whatever orbit the user set before tapping.
@@ -1483,12 +1492,12 @@ export class KintsugiSceneManager {
     this.fracture = buildFracture(this.surfaces, {
       branching: crackBranching,
       density: shardsPerStrike,
-      gapHalf: seamChannelHalf,
+      gapHalf: seamChannelHalf * this.seamVesselScale(),
       impacts: this.impacts,
       seed: fractureSeed,
       // Same generosity the gold uses, so the crack the shards open matches the
       // gold that fills it (see rebuildSeams' width below).
-      width: seamGoldWidth,
+      width: seamGoldWidth * this.seamVesselScale(),
     });
 
     this.vaseClaySag =
@@ -1681,22 +1690,30 @@ export class KintsugiSceneManager {
 
     this.seamGeometry?.dispose();
 
+    const seamScale = this.seamVesselScale();
+    const relief = seamGoldRelief * seamScale;
     const source = buildSeamGeometry(this.surfaces, this.fracture.seamPaths, {
-      gapHalf: seamChannelHalf,
-      relief: seamGoldRelief,
+      gapHalf: seamChannelHalf * seamScale,
+      relief,
       seed: fractureSeed,
       // Generosity of the repair. Scales how fat the gold pools at
       // junctions/rim; tight runs stay a hairline regardless.
-      width: seamGoldWidth,
+      width: seamGoldWidth * seamScale,
       // Shared model built by the fracture cutter: the gold fills exactly the
       // crack the shards opened (crack width == gold width, pooling at junctions).
       widthModel: this.fracture.widthModel,
     });
 
     if (this.appliedVesselPreset === "plate") {
-      finishPlateSeam(source, this.surfaces, seamGoldRelief);
+      finishPlateSeam(source, this.surfaces, relief);
     } else if (this.appliedVesselPreset === "vase") {
-      finishVaseSeam(source, this.surfaces, seamGoldRelief, this.vaseClaySag);
+      finishVaseSeam(source, this.surfaces, relief, this.vaseClaySag);
+    } else if (this.appliedVesselPreset === "mug") {
+      // The mug body is a lathe with the vase's defect: cap fins and crack-wall
+      // rows stood up to 0.018 proud of the clay, so beads read ridged and
+      // lumpy. The vase pass is generic over the revolved profile. No clay sag:
+      // the mug glaze is the Blender shell, not retreated lathe shards.
+      finishVaseSeam(source, this.surfaces, relief);
     }
 
     this.seamTotalVertices = source.totalVertexCount;

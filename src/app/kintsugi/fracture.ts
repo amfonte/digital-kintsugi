@@ -1,4 +1,10 @@
-import { appendMugShellGlaze } from "./handle-mesh";
+import {
+  mugHandleKeepOutDistance,
+  mugHandlePatchThetaHalf,
+  mugHandlePatchTriangles,
+  mugHandlePatchYRange,
+} from "./handle-mesh";
+import type { MugHandlePatch } from "./handle-mesh";
 import { createSeamWidthModel, seamHalfWidthAt } from "./seam-width";
 import type { SeamWidthModel } from "./seam-width";
 import type { Point3, SurfaceSample, VesselSurfaces } from "./vessel-profile";
@@ -174,6 +180,29 @@ export const maxAccumulatedSeeds = 28;
 // organic crack lines without producing salt-and-pepper ownership.
 const warpFrequency = 2.6;
 const warpAmplitude = 0.085;
+
+// Mug handle keep-out: how far (world) and how coarsely the zone edge
+// meanders outward. See the keepOut build in buildFracture.
+const keepOutBulge = 0.06;
+const keepOutBulgeFrequency = 2.6;
+// The handle zone competes for ownership like one big seed: a vertex joins the
+// handle shard when it is nearer the zone (times this stretch) than its own
+// seed, so the handle piece grows a Voronoi-shaped chunk of wall instead of
+// always breaking out as the zone's own rounded rectangle (which read as a
+// ruled U around the handle). Where a vertex is nearer a strike than the
+// zone, the zone's distance also counts the excess again, so a click beside
+// the handle keeps its own junction; that back-off is a smooth bisector
+// against the impact, so it never punches an island chip in the handle piece.
+// A stretch near 1 keeps junction angles Voronoi-like; steeper made acute
+// junctions that pinched the crack gap.
+const keepOutSeedStretch = 1.2;
+// Past about this distance from the zone its pull fades fast (quadratic
+// growth), so the handle piece bends nearby cracks into curves but never
+// swallows the wall a strike beside the handle should crack.
+const keepOutSeedReach = 0.15;
+// Meridian arc over which that pull fades in above the patch bottom and out
+// below the rim (see keepOutPull).
+const keepOutPullFade = 0.12;
 
 function warpPoint(
   point: { x: number; y: number; z: number },
@@ -735,6 +764,145 @@ export function buildFracture(
   // geometry is cut, so the crack network simply never contains the sliver.
   const minShardArea = 0.009;
 
+  // Mug only: cracks stay out of a zone around the handle, which belongs to
+  // one shard, and the Blender shell replaces the outer skin on a grid-aligned
+  // patch inside it (see handle-mesh.ts). Every other vessel skips all of this.
+  let handlePatch: MugHandlePatch | null = null;
+  let keepOut: Float64Array | null = null;
+  let keepOutAnchor = 0;
+  // Per-row strength of the zone-as-seed pull. It fades out toward the bottom
+  // of the patch and toward the rim: pulled there, the handle piece's outline
+  // slants along the foot corner or into the lip and pinches the crack gap
+  // shut. Near the rim the zone itself (run up through the lip) takes over, so
+  // the outline meets the lip square.
+  let keepOutPull: Float64Array | null = null;
+
+  if (surfaces.handle === true) {
+    const rowNearestY = (y: number): number => {
+      let best = 0;
+      let bestDistance = Number.POSITIVE_INFINITY;
+
+      for (let j = 0; j <= S; j += 1) {
+        const distance = Math.abs(surfaces.outerPoint(0, meridian(j / S)).y - y);
+
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          best = j;
+        }
+      }
+
+      return best;
+    };
+    const jLow = rowNearestY(mugHandlePatchYRange[0]);
+    const jHigh = rowNearestY(mugHandlePatchYRange[1]);
+    const sLow = meridian(jLow / S);
+    const sHigh = meridian(jHigh / S);
+
+    const arcRows = new Float64Array(S + 1);
+
+    for (let j = 1; j <= S; j += 1) {
+      const steps = 16;
+
+      for (let k = 0; k < steps; k += 1) {
+        const a = surfaces.outerPoint(0, meridian((j - 1 + k / steps) / S));
+        const b = surfaces.outerPoint(0, meridian((j - 1 + (k + 1) / steps) / S));
+
+        arcRows[j] += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+      }
+
+      arcRows[j] += arcRows[j - 1];
+    }
+
+    handlePatch = {
+      arcHigh: arcRows[jHigh],
+      arcLow: arcRows[jLow],
+      sHigh,
+      sLow,
+      thetaHalf: Math.round(mugHandlePatchThetaHalf / dTheta) * dTheta,
+      yHigh: surfaces.outerPoint(0, sHigh).y,
+      yLow: surfaces.outerPoint(0, sLow).y,
+    };
+    keepOut = new Float64Array(vertexTotal);
+
+    for (let j = 0; j <= S; j += 1) {
+      const outer = surfaces.outerPoint(0, meridian(j / S));
+      const radius = Math.hypot(outer.x, outer.z);
+
+      for (let i = 0; i < T; i += 1) {
+        // The bare rounded rectangle reads as two ruled lines either side of
+        // the handle wherever a crack is diverted along it. A seeded,
+        // outward-only noise bulge (never eats into the margin) makes the
+        // detour meander like the warped Voronoi cracks around it.
+        const point = surfaces.midpointAt(i * dTheta, meridian(j / S));
+        const bulge =
+          keepOutBulge *
+          (0.7 *
+            valueNoise3(
+              point.x * keepOutBulgeFrequency,
+              point.y * keepOutBulgeFrequency,
+              point.z * keepOutBulgeFrequency,
+              noiseSeed + 311,
+            ) +
+            0.3 *
+              valueNoise3(
+                point.x * keepOutBulgeFrequency * 2.3,
+                point.y * keepOutBulgeFrequency * 2.3,
+                point.z * keepOutBulgeFrequency * 2.3,
+                noiseSeed + 733,
+              ));
+
+        keepOut[j * T + i] =
+          mugHandleKeepOutDistance(handlePatch, i * dTheta, radius, arcRows[j]) - bulge;
+      }
+    }
+
+    keepOutAnchor = rowNearestY((mugHandlePatchYRange[0] + mugHandlePatchYRange[1]) / 2) * T;
+    keepOutPull = new Float64Array(S + 1);
+
+    for (let j = 0; j <= S; j += 1) {
+      const rise = Math.min(1, Math.max(0, (arcRows[j] - arcRows[jLow]) / keepOutPullFade));
+      const fall = Math.min(1, Math.max(0, (arcRows[S] - arcRows[j]) / keepOutPullFade));
+
+      keepOutPull[j] = rise * rise * (3 - 2 * rise) * fall * fall * (3 - 2 * fall);
+    }
+  }
+
+  // Distance from a vertex to the handle zone treated as a seed (0 inside),
+  // pushed back around the impacts of this generation and earlier only, so a
+  // later strike never moves a crack an earlier one already cut.
+  const impactPoints = settings.impacts.map((impact) => surfaces.midpointAt(impact.theta, impact.s));
+  const handleSeedDistanceAt = (id: number, generation: number): number => {
+    if (!keepOut) {
+      return Number.POSITIVE_INFINITY;
+    }
+
+    if (keepOut[id] < 0) {
+      return 0;
+    }
+
+    const pull = keepOutPull ? keepOutPull[Math.floor(id / T)] : 1;
+
+    if (pull <= 0) {
+      return Number.POSITIVE_INFINITY;
+    }
+
+    const point = surfaces.midpointAt((id % T) * dTheta, meridian(Math.floor(id / T) / S));
+    const reach = keepOut[id] / keepOutSeedReach;
+    const toZone = keepOut[id] * keepOutSeedStretch * (1 + reach * reach);
+    let toImpact = Number.POSITIVE_INFINITY;
+
+    for (let index = 0; index <= generation && index < impactPoints.length; index += 1) {
+      const impact = impactPoints[index];
+
+      toImpact = Math.min(
+        toImpact,
+        Math.hypot(point.x - impact.x, point.y - impact.y, point.z - impact.z),
+      );
+    }
+
+    return (toZone + Math.max(0, toZone - toImpact)) / pull;
+  };
+
   // `parent` maps each cell to the cell it was split out of by the generation
   // being applied. A sliver may only be absorbed by a sibling — a cell with the
   // same parent — because the boundary between siblings is one this strike just
@@ -934,6 +1102,39 @@ export function buildFracture(
       }
     }
 
+    // Every strike gives the whole handle zone the owner of its centre, so no
+    // crack runs inside it; the zone edge is cut along its own distance field
+    // (see crossing) rather than a Voronoi bisector.
+    if (keepOut) {
+      for (let id = 0; id < vertexTotal; id += 1) {
+        if (keepOut[id] < 0) {
+          for (let generation = 0; generation < generations; generation += 1) {
+            genOwners[id * generations + generation] =
+              genOwners[keepOutAnchor * generations + generation];
+          }
+        } else {
+          // Outside, the zone is one more seed of whichever cell owns the
+          // handle: the vertex joins it when the zone is nearer than its own
+          // seed, so the handle shard's outline is a bisector like any other.
+          for (let generation = 0; generation < generations; generation += 1) {
+            const toHandle = handleSeedDistanceAt(id, generation);
+
+            const current = batchSeeds[genOwners[id * generations + generation]];
+            const toCurrent = Math.hypot(
+              warpedX[id] - current.x,
+              warpedY[id] - current.y,
+              warpedZ[id] - current.z,
+            );
+
+            if (toHandle < toCurrent) {
+              genOwners[id * generations + generation] =
+                genOwners[keepOutAnchor * generations + generation];
+            }
+          }
+        }
+      }
+    }
+
     // Split ONE GENERATION AT A TIME, absorbing slivers after each, rather than
     // keying every vertex by its whole tuple and absorbing once at the end.
     //
@@ -1006,17 +1207,24 @@ export function buildFracture(
   // seeds are the pair the boundary must be solved against. Later disagreements
   // are boundaries too, but they belong to cracks that meet this one at a
   // junction rather than to the edge being cut here.
-  const seedPairFor = (cellA: number, cellB: number): { a: number; b: number } => {
+  const seedPairFor = (
+    cellA: number,
+    cellB: number,
+  ): { a: number; b: number; generation: number } => {
     const tupleA = ownership.cellTuples[cellA];
     const tupleB = ownership.cellTuples[cellB];
 
     for (let generation = 0; generation < tupleA.length; generation += 1) {
       if (tupleA[generation] !== tupleB[generation]) {
-        return { a: tupleA[generation], b: tupleB[generation] };
+        return { a: tupleA[generation], b: tupleB[generation], generation };
       }
     }
 
-    return { a: tupleA[tupleA.length - 1], b: tupleB[tupleB.length - 1] };
+    return {
+      a: tupleA[tupleA.length - 1],
+      b: tupleB[tupleB.length - 1],
+      generation: tupleA.length - 1,
+    };
   };
 
   const normalizeI = (i: number): number => ((i % T) + T) % T;
@@ -1049,6 +1257,8 @@ export function buildFracture(
   // Where the bisector between the two vertices' owners crosses the edge,
   // cached by edge so both adjacent triangles split at the identical point.
   const crossingTs = new Map<string, number>();
+  // Edge keys cut along the handle zone edge, for wall orientation below.
+  const keepOutCrossings = new Set<string>();
 
   const crossing = (va: GridVertex, vb: GridVertex): KeyedPoint => {
     const flipped = va.id > vb.id;
@@ -1057,10 +1267,30 @@ export function buildFracture(
     const key = `e${lo.id}:${hi.id}`;
     let t = crossingTs.get(key);
 
+    if (t === undefined && keepOut && (keepOut[lo.id] < 0) !== (keepOut[hi.id] < 0)) {
+      t = keepOut[lo.id] / (keepOut[lo.id] - keepOut[hi.id]);
+      t = Math.min(0.94, Math.max(0.06, t));
+      crossingTs.set(key, t);
+      keepOutCrossings.add(key);
+    }
+
     if (t === undefined) {
       const pair = seedPairFor(lo.owner, hi.owner);
-      const fLo = seedDistanceAt(lo, pair.a) - seedDistanceAt(lo, pair.b);
-      const fHi = seedDistanceAt(hi, pair.a) - seedDistanceAt(hi, pair.b);
+      let fLo = seedDistanceAt(lo, pair.a) - seedDistanceAt(lo, pair.b);
+      let fHi = seedDistanceAt(hi, pair.a) - seedDistanceAt(hi, pair.b);
+
+      // The handle cell's distance includes the zone-as-seed (resolveOwnership).
+      if (keepOut) {
+        const anchorSeed = ownership.cellTuples[owners[keepOutAnchor]][pair.generation];
+
+        if (pair.a === anchorSeed) {
+          fLo = Math.min(seedDistanceAt(lo, pair.a), handleSeedDistanceAt(lo.id, pair.generation)) - seedDistanceAt(lo, pair.b);
+          fHi = Math.min(seedDistanceAt(hi, pair.a), handleSeedDistanceAt(hi.id, pair.generation)) - seedDistanceAt(hi, pair.b);
+        } else if (pair.b === anchorSeed) {
+          fLo = seedDistanceAt(lo, pair.a) - Math.min(seedDistanceAt(lo, pair.b), handleSeedDistanceAt(lo.id, pair.generation));
+          fHi = seedDistanceAt(hi, pair.a) - Math.min(seedDistanceAt(hi, pair.b), handleSeedDistanceAt(hi.id, pair.generation));
+        }
+      }
       const denominator = fLo - fHi;
 
       t = denominator !== 0 ? fLo / denominator : 0.5;
@@ -1507,8 +1737,7 @@ export function buildFracture(
       }
 
       for (const [a, b] of spans) {
-        // Mug glaze is the Blender shell, which already includes the lip.
-        if (b - a > 1e-4 && surfaces.handle !== true) {
+        if (b - a > 1e-4) {
           emitRimStrip(piece.owner, a, b);
         }
       }
@@ -1704,6 +1933,51 @@ export function buildFracture(
     nx /= length;
     ny /= length;
     nz /= length;
+
+    // On the mug, ownership bends to the zone-as-seed (in any strike, not
+    // only the handle piece's final outline), which the seed probe below
+    // cannot see. Every crossing sits on a grid edge whose two ends belong to
+    // the two sides, so face the wall toward the end the higher-id shard owns.
+    if (keepOut) {
+      for (const key of [segment.a.key, segment.b.key]) {
+        const match = /^e(\d+):(\d+)$/.exec(key);
+
+        if (!match) {
+          continue;
+        }
+
+        const ends = [Number(match[1]), Number(match[2])];
+        const highEnd = ends.find((id) => owners[id] === high);
+        const lowEnd = ends.find((id) => owners[id] === low);
+
+        if (highEnd === undefined || lowEnd === undefined) {
+          continue;
+        }
+
+        const toHigh = surfaces.midpointAt((highEnd % T) * dTheta, meridian(Math.floor(highEnd / T) / S));
+        const toLow = surfaces.midpointAt((lowEnd % T) * dTheta, meridian(Math.floor(lowEnd / T) / S));
+        const toward =
+          (toHigh.x - toLow.x) * nx + (toHigh.y - toLow.y) * ny + (toHigh.z - toLow.z) * nz;
+
+        return toward < 0 ? { x: -nx, y: -ny, z: -nz } : { x: nx, y: ny, z: nz };
+      }
+    }
+
+    // A handle-zone edge is not a bisector of the seed pair, so the probe below
+    // can point the wrong way. The zone is a convex patch around the handle:
+    // face the normal toward its centre when the higher-id side is the zone.
+    if (
+      keepOut &&
+      (keepOutCrossings.has(segment.a.key) || keepOutCrossings.has(segment.b.key)) &&
+      (low === owners[keepOutAnchor] || high === owners[keepOutAnchor])
+    ) {
+      const centre = surfaces.midpointAt(0, meridian(Math.floor(keepOutAnchor / T) / S));
+      const toward =
+        (centre.x - outerA.x) * nx + (centre.y - outerA.y) * ny + (centre.z - outerA.z) * nz;
+      const flip = high === owners[keepOutAnchor] ? toward < 0 : toward > 0;
+
+      return flip ? { x: -nx, y: -ny, z: -nz } : { x: nx, y: ny, z: nz };
+    }
 
     // Orient the normal toward the higher-id shard by probing the warped
     // Voronoi field on both sides of the wall. A plain seed-direction dot
@@ -2417,11 +2691,23 @@ export function buildFracture(
     return rp ? { ...fallback, x: rp.ix, y: rp.iy, z: rp.iz } : fallback;
   };
 
-  // Flush the queued skin polygons with consistent boundary retreat. Mug glaze
-  // comes from the Blender shell instead so the handle stays welded into the
-  // body; other vessels keep the revolved skins here.
-  if (surfaces.handle !== true) {
+  // Inside the mug handle patch the Blender shell is the outer skin.
+  const inHandlePatch = (polygon: readonly (ParamPoint | KeyedPoint)[]): boolean =>
+    handlePatch !== null &&
+    polygon.every((point) => {
+      const theta = point.theta - 2 * Math.PI * Math.round(point.theta / (2 * Math.PI));
+
+      return (
+        Math.abs(theta) <= handlePatch!.thetaHalf + 1e-9 &&
+        point.s >= handlePatch!.sLow - 1e-9 &&
+        point.s <= handlePatch!.sHigh + 1e-9
+      );
+    });
+
+  // Flush the queued skin polygons with consistent boundary retreat.
+  {
     for (const { owner, polygon } of pendingPolygons) {
+      const skipOuter = inHandlePatch(polygon);
       const builder = builderFor(owner);
       const outer = polygon.map((point) => {
         const p = paramOf(point);
@@ -2470,13 +2756,15 @@ export function buildFracture(
       });
 
       for (let index = 1; index < polygon.length - 1; index += 1) {
-        pushOrientedTriangle(
-          builder.glazePositions,
-          builder.glazeNormals,
-          outer[0],
-          outer[index],
-          outer[index + 1],
-        );
+        if (!skipOuter) {
+          pushOrientedTriangle(
+            builder.glazePositions,
+            builder.glazeNormals,
+            outer[0],
+            outer[index],
+            outer[index + 1],
+          );
+        }
         pushOrientedTriangle(
           builder.glazePositions,
           builder.glazeNormals,
@@ -2488,27 +2776,21 @@ export function buildFracture(
 
       trackCentroid(builder, outer);
     }
-  } else {
-    const ownerAt = (theta: number, s: number): number => {
-      const twoPi = Math.PI * 2;
-      const wrapped = ((theta % twoPi) + twoPi) % twoPi;
-      const i = Math.round(wrapped / dTheta);
-      let bestJ = 0;
-      let bestDistance = Number.POSITIVE_INFINITY;
+  }
 
-      for (let j = 0; j <= S; j += 1) {
-        const distance = Math.abs(meridian(j / S) - s);
+  if (handlePatch) {
+    const builder = builderFor(owners[keepOutAnchor]);
+    const triangles = mugHandlePatchTriangles(surfaces, handlePatch);
 
-        if (distance < bestDistance) {
-          bestDistance = distance;
-          bestJ = j;
-        }
-      }
-
-      return owners[bestJ * T + normalizeI(i)];
-    };
-
-    appendMugShellGlaze(surfaces, ownerAt, builderFor, pushTriangle);
+    for (let corner = 0; corner < triangles.length; corner += 3) {
+      pushTriangle(
+        builder.glazePositions,
+        builder.glazeNormals,
+        triangles[corner],
+        triangles[corner + 1],
+        triangles[corner + 2],
+      );
+    }
   }
 
   // Pass 2: emit both crack faces of every wall quad, shifted apart along the

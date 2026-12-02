@@ -9,3 +9,8 @@ export const mugVesselSSegments = 96;
 // fixed. 1280 (shoulder at the bowl's density) was tried and did not change the
 // shoulder strip, so the extra cost is not spent.
 export const vaseSeamRowCount = 640;
+// The mug's gold is scaled by its body radius (0.45, see seamVesselScale in
+// scene.ts), so a bead is ~0.45x the bowl's width. 224 rows over its 1.12
+// meridian left ~3.4 rows across a bead against the bowl's ~6; double them to
+// keep the bowl's rows-per-bead so the dome is not blurred flat.
+export const mugSeamRowCount = 448;
