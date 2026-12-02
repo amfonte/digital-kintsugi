@@ -11,7 +11,7 @@ export type VesselPreset = {
 };
 
 export const vesselPresets: readonly VesselPreset[] = [
-  { id: "bowl", label: "Bowl", swatch: "/vessels/bowl.svg" },
+  { id: "bowl", label: "Bowl", swatch: "/vessels/bowl.png" },
   { id: "plate", label: "Plate", swatch: "/vessels/plate.png" },
   { id: "vase", label: "Vase", swatch: "/vessels/vase.png" },
   { id: "mug", label: "Mug", swatch: "/vessels/mug.png" },
