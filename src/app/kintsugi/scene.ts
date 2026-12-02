@@ -14,7 +14,7 @@ import {
   type GlazePreset,
 } from "./glaze-library";
 import { finishPlateSeam } from "./plate-seam-finish";
-import { finishVaseSeam, seatVaseShards } from "./vase-seam-fins";
+import { finishVaseSeam, seatPlateWall, seatVaseShards } from "./vase-seam-fins";
 import { buildSeamGeometry, type SeamGeometrySource } from "./seams";
 import {
   addStudioLighting,
@@ -407,9 +407,10 @@ export class KintsugiSceneManager {
   // Starts hidden: the vessel loads whole, with no gold anywhere on it.
   private seamReveal = 0;
   private seamTotalVertices = 0;
-  // Vase only: how far the shard skin sits inside the lathe profile, per
-  // profile sample, so the gold walls seat under the clay as built.
-  private vaseClaySag: Float32Array | undefined;
+  // How far the shard skin sits inside the revolved profile, per profile
+  // sample, so the vase gold walls seat under the clay as built. Measured on
+  // the plate too (its shards are seated) but the plate gold does not use it.
+  private latheClaySag: Float32Array | undefined;
   private seamRevealMax = 1;
   // Exact front values at which the first gold appears and the last gold finishes
   // settling, measured off the geometry that actually renders, plus the sweep
@@ -1500,8 +1501,11 @@ export class KintsugiSceneManager {
       width: seamGoldWidth * this.seamVesselScale(),
     });
 
-    this.vaseClaySag =
-      this.appliedVesselPreset === "vase"
+    // The plate underside turns two tight convex corners (the foot ring and
+    // the roll up into the rim). Shard edges retreated near them overshoot the
+    // corner and stand outside the plate as clay flakes, the vase foot defect.
+    this.latheClaySag =
+      this.appliedVesselPreset === "vase" || this.appliedVesselPreset === "plate"
         ? seatVaseShards(this.fracture.shards, this.surfaces)
         : undefined;
 
@@ -1706,8 +1710,9 @@ export class KintsugiSceneManager {
 
     if (this.appliedVesselPreset === "plate") {
       finishPlateSeam(source, this.surfaces, relief);
+      seatPlateWall(source, this.surfaces, relief);
     } else if (this.appliedVesselPreset === "vase") {
-      finishVaseSeam(source, this.surfaces, relief, this.vaseClaySag);
+      finishVaseSeam(source, this.surfaces, relief, this.latheClaySag);
     } else if (this.appliedVesselPreset === "mug") {
       // The mug body is a lathe with the vase's defect: cap fins and crack-wall
       // rows stood up to 0.018 proud of the clay, so beads read ridged and

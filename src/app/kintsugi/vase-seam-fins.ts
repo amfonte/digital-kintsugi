@@ -332,6 +332,22 @@ export function seatVaseShards(
   return widened;
 }
 
+// Plate follow-up to finishPlateSeam. The plate is an exact revolution too, and
+// its foot pass only seats the outermost wall row inside the foot band: deeper
+// rows there, and wall rows elsewhere on the underside, still stood up to
+// ~0.0046 proud of the clay beside the cap. This is the vase's whole-wall seat,
+// run last so it only moves what the plate pass left above wallDisp. It seats
+// to the ideal profile, not the as-built clay: plate shards chord ~0.004 inside
+// at the foot and ~0.01 at the lip, and sinking the wall that far tunnels the
+// foot's outer row away from the cap (plateFootOuterTunnel) and drags the lip.
+export function seatPlateWall(
+  source: SeamGeometrySource,
+  surfaces: VesselSurfaces,
+  relief: number,
+): void {
+  seatWall(source, surfaces, relief, firstWallVertex(source));
+}
+
 // On the vase shoulder the wall thickens and turns into the neck, so the
 // outer-to-inner chord the crack wall is offset along slants well off the
 // outer normal. Three things made the shoulder run read as a ridged strip

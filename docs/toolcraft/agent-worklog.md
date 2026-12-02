@@ -105,6 +105,65 @@ self-running turntable, with PNG/JPG and MP4/WebM export.
 
 ## Decision Trail
 
+### Iteration - Port the vase's whole-wall seat and shard seat to the plate
+
+- Request: the vase and mug foot seams look good; reuse what fixed them to clean
+  up the bowl and plate. User approved trying it on the plate.
+- Task type: Renderer geometry (plate seam and shard build only); no control,
+  schema, timeline, export, or bowl/vase/mug change.
+- User-visible result: on the plate underside the gold reads as a single bead
+  where cracks cross the foot ring. The flat wall-gold sheet beside the cap and
+  the dark step at the crossing are gone, and no cream clay flakes stand past the
+  foot or the roll into the rim. The top surface and the lip render unchanged.
+- Source/reference checked: .cursor/skills/seam-foot/SKILL.md (now stale: it
+  describes the outer-row foot-band seat in the unwired vase-seam-finish.ts,
+  while scene.ts runs vase-seam-fins.ts); vase-seam-fins.ts seatWall /
+  seatVaseShards / remapCapUv; plate-seam-finish.ts finishPlateSeam and
+  plateFootOuterTunnel; a vitest probe over bowl/plate/vase with 1 and 3 strikes.
+- Reference inputs: the current vase/mug gold as the visual target; the plate
+  build before this pass as the regression reference, captured with the same
+  three strike points and camera.
+- Docs/contracts read: docs/toolcraft/workflow.md, core/runtime-boundary.md,
+  core/performance.md, renderer-technique.md, performance.md.
+- Contract rules applied: canvas-no-app-ui unchanged (geometry only);
+  renderer-technique-inventory unchanged (same Three.js passes, same strike-time
+  rebuild invalidation); bowl freeze gates kept green.
+- Decision: in scene.ts the plate now runs `seatVaseShards` before building shard
+  meshes, and `seatPlateWall` (new, in vase-seam-fins.ts: the vase seatWall
+  against the exact revolved profile) after `finishPlateSeam`. The plate walls
+  seat to the ideal profile with no clay-sag term.
+- Measured (seed 21, relief 0.0051): proud crack-wall vertices 1,579 -> 0
+  (1 strike) and 2,198 -> 0 (3 strikes), max wall lift +0.0046 -> -0.0011 vs the
+  -0.0008 target; clay vertices > 1 mm outside the underside 2,105 -> 0 and
+  3,668 -> 0 (max 0.0101 -> 0); cap vertices moved 0; plateFootOuterTunnel
+  identical. Cost: ~200-230 ms per strike for the shard seat (the vase already
+  pays it) plus ~15-25 ms for the wall seat.
+- Alternatives rejected: the vase's clay-sag sink on the plate. The plate shards
+  chord ~0.004 inside at the foot and ~0.01 at the lip, and following them
+  tunnelled the foot's outer row to -0.0056/-0.0047 (bound -0.004) and moved lip
+  walls by up to 0.009. Porting to the bowl: its outer surface varies by up to
+  0.03 around theta, so a single-meridian lookup does not fit, and bowl gold is
+  the frozen reference. remapCapUv on the plate: arc/s varies only 0.58-1.29, so
+  there is little hammer stretch to fix.
+- State/output mapping: unchanged. The impact list still drives fracture and
+  seams. Only the plate's strike-time geometry differs.
+- Files changed: src/app/kintsugi/scene.ts, src/app/kintsugi/vase-seam-fins.ts,
+  src/app/kintsugi-plate-gold-seat.test.ts (new).
+- Verification: targeted vitest (plate profile, plate gold seat, bowl gold
+  freeze, bowl profile, vase gold, mug gold) all pass. Full vitest 339/342; the 3
+  failures are the known acceptance coverage/section inventory and
+  product-worklog gates. Headless Chromium at http://localhost:3002/: plate,
+  auto-rotate off, three strikes, top and low-orbit captures compared before vs
+  after at 3x zoom on foot crossings.
+- Skipped checks: full `verify:perf`. This is a post-first-working geometry
+  refinement with no new control or workload path; strike rebuild cost was
+  measured in vitest instead. `npm run test` still stops at the pre-existing
+  integrity failures (copied runtime edits for the setup-block hatch) and
+  ai:check at pre-existing line budgets.
+- Risks: the plate wall can still sit up to ~0.004 above the as-built clay at the
+  foot, where the shard mesh chords inside the ideal profile. The cap covers it
+  at viewing distance, and it was the same before this pass.
+
 ### Iteration - Let cracks curve around the mug handle instead of outlining a U
 
 - Request: Around the handle there is an obvious crack-free area whose edge reads as two ruled
