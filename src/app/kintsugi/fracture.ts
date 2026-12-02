@@ -1,8 +1,7 @@
 import {
   mugHandleKeepOutDistance,
-  mugHandlePatchThetaHalf,
   mugHandlePatchTriangles,
-  mugHandlePatchYRange,
+  mugHandleRoots,
 } from "./handle-mesh";
 import type { MugHandlePatch } from "./handle-mesh";
 import { createSeamWidthModel, seamHalfWidthAt } from "./seam-width";
@@ -183,7 +182,7 @@ const warpAmplitude = 0.085;
 
 // Mug handle keep-out: how far (world) and how coarsely the zone edge
 // meanders outward. See the keepOut build in buildFracture.
-const keepOutBulge = 0.06;
+const keepOutBulge = 0.02;
 const keepOutBulgeFrequency = 2.6;
 // The handle zone competes for ownership like one big seed: a vertex joins the
 // handle shard when it is nearer the zone (times this stretch) than its own
@@ -195,14 +194,16 @@ const keepOutBulgeFrequency = 2.6;
 // against the impact, so it never punches an island chip in the handle piece.
 // A stretch near 1 keeps junction angles Voronoi-like; steeper made acute
 // junctions that pinched the crack gap.
-const keepOutSeedStretch = 1.2;
+const keepOutSeedStretch = 1.0;
 // Past about this distance from the zone its pull fades fast (quadratic
 // growth), so the handle piece bends nearby cracks into curves but never
 // swallows the wall a strike beside the handle should crack.
-const keepOutSeedReach = 0.15;
+const keepOutSeedReach = 0.2;
 // Meridian arc over which that pull fades in above the patch bottom and out
 // below the rim (see keepOutPull).
 const keepOutPullFade = 0.12;
+// Arc over which the pull returns past each edge of the window between roots.
+const keepOutWindowFade = 0.06;
 
 function warpPoint(
   point: { x: number; y: number; z: number },
@@ -764,17 +765,20 @@ export function buildFracture(
   // geometry is cut, so the crack network simply never contains the sliver.
   const minShardArea = 0.009;
 
-  // Mug only: cracks stay out of a zone around the handle, which belongs to
-  // one shard, and the Blender shell replaces the outer skin on a grid-aligned
-  // patch inside it (see handle-mesh.ts). Every other vessel skips all of this.
-  let handlePatch: MugHandlePatch | null = null;
+  // Mug only: cracks stay out of a zone around each handle root, both of which
+  // belong to one shard (the strap joins them), and the Blender shell replaces
+  // the outer skin on a grid-aligned patch inside each (see handle-mesh.ts).
+  // The wall between the roots is ordinary skin, so cracks can cross the hole.
+  // Every other vessel skips all of this.
+  let handlePatches: MugHandlePatch[] = [];
   let keepOut: Float64Array | null = null;
   let keepOutAnchor = 0;
   // Per-row strength of the zone-as-seed pull. It fades out toward the bottom
-  // of the patch and toward the rim: pulled there, the handle piece's outline
-  // slants along the foot corner or into the lip and pinches the crack gap
-  // shut. Near the rim the zone itself (run up through the lip) takes over, so
-  // the outline meets the lip square.
+  // of the lower patch and toward the rim: pulled there, the handle piece's
+  // outline slants along the foot corner or into the lip and pinches the crack
+  // gap shut. Near the rim the zone itself (run up through the lip) takes over,
+  // so the outline meets the lip square. It is also off in the window between
+  // the roots, which would otherwise always fill with the handle piece.
   let keepOutPull: Float64Array | null = null;
 
   if (surfaces.handle === true) {
@@ -793,11 +797,6 @@ export function buildFracture(
 
       return best;
     };
-    const jLow = rowNearestY(mugHandlePatchYRange[0]);
-    const jHigh = rowNearestY(mugHandlePatchYRange[1]);
-    const sLow = meridian(jLow / S);
-    const sHigh = meridian(jHigh / S);
-
     const arcRows = new Float64Array(S + 1);
 
     for (let j = 1; j <= S; j += 1) {
@@ -813,15 +812,26 @@ export function buildFracture(
       arcRows[j] += arcRows[j - 1];
     }
 
-    handlePatch = {
-      arcHigh: arcRows[jHigh],
-      arcLow: arcRows[jLow],
-      sHigh,
-      sLow,
-      thetaHalf: Math.round(mugHandlePatchThetaHalf / dTheta) * dTheta,
-      yHigh: surfaces.outerPoint(0, sHigh).y,
-      yLow: surfaces.outerPoint(0, sLow).y,
-    };
+    handlePatches = mugHandleRoots.map((root) => {
+      const jLow = rowNearestY(root.y[0]);
+      const jHigh = rowNearestY(root.y[1]);
+      const sLow = meridian(jLow / S);
+      const sHigh = meridian(jHigh / S);
+
+      return {
+        arcHigh: arcRows[jHigh],
+        arcLow: arcRows[jLow],
+        reachesRim: root.reachesRim,
+        sHigh,
+        sLow,
+        thetaHalf: Math.round(root.thetaHalf / dTheta) * dTheta,
+        yHigh: surfaces.outerPoint(0, sHigh).y,
+        yLow: surfaces.outerPoint(0, sLow).y,
+      };
+    });
+
+    const lowest = handlePatches[0];
+    const upper = handlePatches[handlePatches.length - 1];
     keepOut = new Float64Array(vertexTotal);
 
     for (let j = 0; j <= S; j += 1) {
@@ -851,19 +861,39 @@ export function buildFracture(
                 noiseSeed + 733,
               ));
 
-        keepOut[j * T + i] =
-          mugHandleKeepOutDistance(handlePatch, i * dTheta, radius, arcRows[j]) - bulge;
+        let zone = Number.POSITIVE_INFINITY;
+
+        for (const patch of handlePatches) {
+          zone = Math.min(zone, mugHandleKeepOutDistance(patch, i * dTheta, radius, arcRows[j]));
+        }
+
+        keepOut[j * T + i] = zone - bulge;
       }
     }
 
-    keepOutAnchor = rowNearestY((mugHandlePatchYRange[0] + mugHandlePatchYRange[1]) / 2) * T;
+    // Middle of the upper root: always inside a zone, never in the window.
+    keepOutAnchor = rowNearestY((upper.yLow + upper.yHigh) / 2) * T;
     keepOutPull = new Float64Array(S + 1);
 
     for (let j = 0; j <= S; j += 1) {
-      const rise = Math.min(1, Math.max(0, (arcRows[j] - arcRows[jLow]) / keepOutPullFade));
-      const fall = Math.min(1, Math.max(0, (arcRows[S] - arcRows[j]) / keepOutPullFade));
+      const smooth = (t: number): number => {
+        const u = Math.min(1, Math.max(0, t));
 
-      keepOutPull[j] = rise * rise * (3 - 2 * rise) * fall * fall * (3 - 2 * fall);
+        return u * u * (3 - 2 * u);
+      };
+      const rise = smooth((arcRows[j] - lowest.arcLow) / keepOutPullFade);
+      const fall = smooth((arcRows[S] - arcRows[j]) / keepOutPullFade);
+      let window = 1;
+
+      for (let k = 0; k + 1 < handlePatches.length; k += 1) {
+        const below = handlePatches[k].arcHigh;
+        const above = handlePatches[k + 1].arcLow;
+        const outside = Math.max(below - arcRows[j], arcRows[j] - above);
+
+        window = Math.min(window, smooth(outside / keepOutWindowFade));
+      }
+
+      keepOutPull[j] = rise * fall * window;
     }
   }
 
@@ -2693,16 +2723,17 @@ export function buildFracture(
 
   // Inside the mug handle patch the Blender shell is the outer skin.
   const inHandlePatch = (polygon: readonly (ParamPoint | KeyedPoint)[]): boolean =>
-    handlePatch !== null &&
-    polygon.every((point) => {
-      const theta = point.theta - 2 * Math.PI * Math.round(point.theta / (2 * Math.PI));
+    handlePatches.some((patch) =>
+      polygon.every((point) => {
+        const theta = point.theta - 2 * Math.PI * Math.round(point.theta / (2 * Math.PI));
 
-      return (
-        Math.abs(theta) <= handlePatch!.thetaHalf + 1e-9 &&
-        point.s >= handlePatch!.sLow - 1e-9 &&
-        point.s <= handlePatch!.sHigh + 1e-9
-      );
-    });
+        return (
+          Math.abs(theta) <= patch.thetaHalf + 1e-9 &&
+          point.s >= patch.sLow - 1e-9 &&
+          point.s <= patch.sHigh + 1e-9
+        );
+      }),
+    );
 
   // Flush the queued skin polygons with consistent boundary retreat.
   {
@@ -2778,9 +2809,9 @@ export function buildFracture(
     }
   }
 
-  if (handlePatch) {
+  if (handlePatches.length > 0) {
     const builder = builderFor(owners[keepOutAnchor]);
-    const triangles = mugHandlePatchTriangles(surfaces, handlePatch);
+    const triangles = mugHandlePatchTriangles(surfaces, handlePatches);
 
     for (let corner = 0; corner < triangles.length; corner += 3) {
       pushTriangle(

@@ -167,17 +167,33 @@ export type MugHandlePatch = {
   thetaHalf: number;
   yHigh: number;
   yLow: number;
+  // The upper root's zone runs on up through the rim (see keepOutRimReach).
+  reachesRim: boolean;
 };
 
-// Shell fillet standoff from the lathe measured from the bake: 3-10 mm at
-// |theta| 12-16 deg, ~0 past 20 deg; roots run y 0.13-0.36 and 0.51-0.71 with
-// the fillet fading out by 0.10 and 0.77.
-export const mugHandlePatchThetaHalf = 0.35;
-export const mugHandlePatchYRange: readonly [number, number] = [0.1, 0.77];
-// Clear ground between the patch and any crack: the edge retreat eases a few
-// grid rings into a shard, and the gold bead sits on top of that.
-const keepOutMargin = 0.06;
-const keepOutWobble = 0.015;
+// One patch per handle root. Shell fillet (1.5-15 mm proud of the lathe)
+// measured from the bake: lower root y 0.16-0.33 out to |theta| 0.18, upper
+// root y 0.52-0.72 out to |theta| 0.26. Each patch adds the blend band on
+// every side. Between the roots (y 0.33-0.52) the shell IS the lathe wall and
+// the strap stands clear of it, so that window stays ordinary lathe skin and
+// cracks can run through the hole: the handle then leaves with two chunks of
+// wall joined by the strap, the way a mug handle usually breaks off.
+export const mugHandleRoots: readonly {
+  reachesRim: boolean;
+  thetaHalf: number;
+  y: readonly [number, number];
+}[] = [
+  { reachesRim: false, thetaHalf: 0.27, y: [0.125, 0.365] },
+  { reachesRim: true, thetaHalf: 0.34, y: [0.485, 0.77] },
+];
+// Clear ground between a patch and any crack: the edge retreat eases a few
+// grid rings into a shard. The patch edge is already blended onto the lathe,
+// so the gold bead may sit over it.
+const keepOutMargin = 0.025;
+const keepOutWobble = 0.005;
+// Extra corner radius; at most margin / (sqrt 2 - 1) keeps the patch corner
+// inside (0.04 leaves it 0.008 clear).
+const keepOutRounding = 0.04;
 // The zone runs on up through the rim, so the handle piece's outline meets the
 // lip head-on: an outline slanting a few millimetres under a sharp profile
 // corner pinches the crack gap shut. (Running it over the foot as well fans it
@@ -205,11 +221,14 @@ export function mugHandleKeepOutDistance(
 ): number {
   const wrapped = wrapAngle(theta);
   const y = arc;
-  const high = patch.arcHigh + keepOutRimReach;
+  const high = patch.arcHigh + (patch.reachesRim ? keepOutRimReach : 0);
   const low = patch.arcLow;
   const halfY = (high - low) / 2;
-  const qx = Math.abs(wrapped) * radius - patch.thetaHalf * radius;
-  const qy = Math.abs(arc - (high + low) / 2) - halfY;
+  // Core shrunk by the corner rounding and grown back by it below: same
+  // straight sides, round corners (radius margin + rounding) that still hold
+  // the patch corner, so the outline has no tight bend for a crack to pinch.
+  const qx = Math.abs(wrapped) * radius - (patch.thetaHalf * radius - keepOutRounding);
+  const qy = Math.abs(arc - (high + low) / 2) - (halfY - keepOutRounding);
   const outside = Math.hypot(Math.max(qx, 0), Math.max(qy, 0));
   const inside = Math.min(Math.max(qx, qy), 0);
   const wobble =
@@ -217,7 +236,7 @@ export function mugHandleKeepOutDistance(
     (0.6 * Math.sin(wrapped * 5 + y * 7 + 0.7) +
       0.4 * Math.sin(wrapped * 11 - y * 13 + 2.1));
 
-  return outside + inside - keepOutMargin + wobble;
+  return outside + inside - keepOutMargin - keepOutRounding + wobble;
 }
 
 type ProfileTable = { r: Float64Array; s: Float64Array; y: Float64Array };
@@ -305,14 +324,14 @@ function clipPolygon(
 
 let cachedPatch: { key: string; triangles: SurfaceSample[] } | null = null;
 
-// Shell triangles for the handle patch: the strap whole, the outer wall and
-// fillet clipped to the patch and blended onto the lathe at its edge, the
-// interior dropped (the inner lathe skin covers it).
+// Shell triangles for the handle patches: the strap whole, the outer wall and
+// fillet clipped to each root's patch and blended onto the lathe at its edge,
+// the interior dropped (the inner lathe skin covers it).
 export function mugHandlePatchTriangles(
   surfaces: VesselSurfaces,
-  patch: MugHandlePatch,
+  patches: readonly MugHandlePatch[],
 ): SurfaceSample[] {
-  const key = `${patch.thetaHalf}|${patch.sLow}|${patch.sHigh}`;
+  const key = patches.map((patch) => `${patch.thetaHalf}|${patch.sLow}|${patch.sHigh}`).join(";");
 
   if (cachedPatch?.key === key) {
     return cachedPatch.triangles;
@@ -337,10 +356,10 @@ export function mugHandlePatchTriangles(
     interior[vertex] = toInner < Math.abs(toOuter) ? 1 : 0;
   }
 
-  // Outer profile inverted over the patch height (the wall rises monotonically
-  // there), so a patch-edge vertex settles onto the lathe at its own height and
-  // lands exactly on the clip line the lathe cells end on.
-  const sAtY = (y: number): number => {
+  // Outer profile inverted over a patch's height (the wall rises
+  // monotonically there), so a patch-edge vertex settles onto the lathe at its
+  // own height and lands exactly on the clip line the lathe cells end on.
+  const sAtY = (patch: MugHandlePatch, y: number): number => {
     let low = patch.sLow;
     let high = patch.sHigh;
 
@@ -356,12 +375,13 @@ export function mugHandlePatchTriangles(
 
     return (low + high) / 2;
   };
-  const cosHalf = Math.cos(patch.thetaHalf);
-  const sinHalf = Math.sin(patch.thetaHalf);
-  const settle = (vertex: PatchVertex): SurfaceSample => {
+  const settle = (patch: MugHandlePatch, vertex: PatchVertex): SurfaceSample => {
     const [x, y, z] = vertex.p;
     const theta = Math.atan2(z, x);
-    const lathe = surfaces.outerAt(theta, sAtY(Math.min(patch.yHigh, Math.max(patch.yLow, y))));
+    const lathe = surfaces.outerAt(
+      theta,
+      sAtY(patch, Math.min(patch.yHigh, Math.max(patch.yLow, y))),
+    );
     const radius = Math.hypot(lathe.x, lathe.z);
     const edge = Math.min(
       (patch.thetaHalf - Math.abs(theta)) * radius,
@@ -424,23 +444,28 @@ export function mugHandlePatchTriangles(
       continue;
     }
 
-    let clipped = polygon;
+    // Front half only (the handle sits on +X), then each patch's four sides.
+    const front = clipPolygon(polygon, (p) => p[0]);
 
-    // Front half only (the handle sits on +X), then the patch's four sides.
-    clipped = clipPolygon(clipped, (p) => p[0]);
-    clipped = clipPolygon(clipped, (p) => p[0] * sinHalf - p[2] * cosHalf);
-    clipped = clipPolygon(clipped, (p) => p[0] * sinHalf + p[2] * cosHalf);
-    clipped = clipPolygon(clipped, (p) => p[1] - patch.yLow);
-    clipped = clipPolygon(clipped, (p) => patch.yHigh - p[1]);
+    for (const patch of patches) {
+      const cosHalf = Math.cos(patch.thetaHalf);
+      const sinHalf = Math.sin(patch.thetaHalf);
+      let clipped = front;
 
-    if (clipped.length < 3) {
-      continue;
-    }
+      clipped = clipPolygon(clipped, (p) => p[0] * sinHalf - p[2] * cosHalf);
+      clipped = clipPolygon(clipped, (p) => p[0] * sinHalf + p[2] * cosHalf);
+      clipped = clipPolygon(clipped, (p) => p[1] - patch.yLow);
+      clipped = clipPolygon(clipped, (p) => patch.yHigh - p[1]);
 
-    const settled = clipped.map(settle);
+      if (clipped.length < 3) {
+        continue;
+      }
 
-    for (let index = 1; index < settled.length - 1; index += 1) {
-      triangles.push(settled[0], settled[index], settled[index + 1]);
+      const settled = clipped.map((vertex) => settle(patch, vertex));
+
+      for (let index = 1; index < settled.length - 1; index += 1) {
+        triangles.push(settled[0], settled[index], settled[index + 1]);
+      }
     }
   }
 
