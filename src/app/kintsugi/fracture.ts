@@ -1080,6 +1080,104 @@ export function buildFracture(
   // disagrees overlays the generations instead: a crack cut by strike one is
   // still a boundary after strike four, and the new break terminates against
   // it the way a real second impact runs into an existing seam.
+  // Connected pieces of the final ownership on the grid (theta wraps). Any
+  // piece with exactly one neighbouring piece that never reaches the rim row is
+  // an island; fold it (see the call site). Repeats until none are left, since
+  // a fold can enclose another piece.
+  const foldIslands = (cells: Int32Array, handleCell: number): void => {
+    for (let pass = 0; pass < 8; pass += 1) {
+      const component = new Int32Array(vertexTotal).fill(-1);
+      const componentCell: number[] = [];
+      const touchesRim: boolean[] = [];
+      const stack: number[] = [];
+      const neighbours = (id: number, visit: (other: number) => void): void => {
+        const j = Math.floor(id / T);
+        const i = id - j * T;
+
+        visit(j * T + ((i + 1) % T));
+        visit(j * T + ((i + T - 1) % T));
+
+        if (j > 0) {
+          visit(id - T);
+        }
+
+        if (j < S) {
+          visit(id + T);
+        }
+      };
+
+      for (let start = 0; start < vertexTotal; start += 1) {
+        if (component[start] >= 0) {
+          continue;
+        }
+
+        const label = componentCell.length;
+        const cell = cells[start];
+        let rim = false;
+
+        component[start] = label;
+        stack.push(start);
+
+        while (stack.length > 0) {
+          const id = stack.pop()!;
+
+          rim ||= id >= S * T;
+          neighbours(id, (other) => {
+            if (component[other] < 0 && cells[other] === cell) {
+              component[other] = label;
+              stack.push(other);
+            }
+          });
+        }
+
+        componentCell.push(cell);
+        touchesRim.push(rim);
+      }
+
+      const bordering = componentCell.map(() => new Set<number>());
+
+      for (let id = 0; id < vertexTotal; id += 1) {
+        neighbours(id, (other) => {
+          if (component[other] !== component[id]) {
+            bordering[component[id]].add(component[other]);
+          }
+        });
+      }
+
+      const relabel = new Map<number, number>();
+
+      componentCell.forEach((cell, label) => {
+        if (touchesRim[label] || bordering[label].size !== 1) {
+          return;
+        }
+
+        const [outside] = bordering[label];
+
+        if (relabel.has(label) || relabel.has(outside)) {
+          return;
+        }
+
+        if (cell === handleCell) {
+          relabel.set(outside, handleCell);
+        } else {
+          relabel.set(label, componentCell[outside]);
+        }
+      });
+
+      if (relabel.size === 0) {
+        return;
+      }
+
+      for (let id = 0; id < vertexTotal; id += 1) {
+        const next = relabel.get(component[id]);
+
+        if (next !== undefined) {
+          cells[id] = next;
+        }
+      }
+    }
+  };
+
   const resolveOwnership = (
     batchSeeds: readonly FractureSeed[],
   ): { cellTuples: number[][]; owners: Int32Array } => {
@@ -1231,6 +1329,20 @@ export function buildFracture(
   }
 
   const owners = ownership.owners;
+  // Ownership the crack positions are solved against. Folding islands below
+  // only ever removes boundaries, so every edge still cut was a boundary
+  // between these original cells, whose seed pair places it exactly.
+  const solvedOwners = keepOut ? owners.slice() : owners;
+
+  // Mug only: no island pieces. The handle pull and the per-root zones can
+  // leave a piece wholly inside one other piece, which shows as a hollow gold
+  // ring joined to no other crack. Real breaks run edge to edge, so a piece
+  // that borders a single neighbour and never reaches the rim is folded away:
+  // into its neighbour, or, when it is the handle's own chunk (which must stay
+  // with the strap), the surrounding piece joins the handle instead.
+  if (keepOut) {
+    foldIslands(owners, owners[keepOutAnchor]);
+  }
 
   // Two neighbouring cells disagree about at least one strike; the earliest one
   // they disagree on is the strike whose crack runs between them, and its two
@@ -1305,13 +1417,13 @@ export function buildFracture(
     }
 
     if (t === undefined) {
-      const pair = seedPairFor(lo.owner, hi.owner);
+      const pair = seedPairFor(solvedOwners[lo.id], solvedOwners[hi.id]);
       let fLo = seedDistanceAt(lo, pair.a) - seedDistanceAt(lo, pair.b);
       let fHi = seedDistanceAt(hi, pair.a) - seedDistanceAt(hi, pair.b);
 
       // The handle cell's distance includes the zone-as-seed (resolveOwnership).
       if (keepOut) {
-        const anchorSeed = ownership.cellTuples[owners[keepOutAnchor]][pair.generation];
+        const anchorSeed = ownership.cellTuples[solvedOwners[keepOutAnchor]][pair.generation];
 
         if (pair.a === anchorSeed) {
           fLo = Math.min(seedDistanceAt(lo, pair.a), handleSeedDistanceAt(lo.id, pair.generation)) - seedDistanceAt(lo, pair.b);

@@ -164,6 +164,35 @@ self-running turntable, with PNG/JPG and MP4/WebM export.
   foot, where the shard mesh chords inside the ideal profile. The cap covers it
   at viewing distance, and it was the same before this pass.
 
+### Iteration - No hollow island rings on the mug
+
+- Request: A strike left a closed gold loop on the wall near the handle; clicks should only
+  make fractures that run across the vessel, never hollowed-out islands.
+- User-visible result: Every mug crack joins the network at a junction or the rim; no gold
+  ring floats on its own.
+- Source/reference checked: User voice capture with an ink circle around the loop; 40-case
+  random strike sweep counting closed seam paths (3 islands without the fix, 0 with it);
+  flat plot of the strike that ringed the lower root; captures at http://127.0.0.1:3002/.
+- Root cause: the handle pull and per-root zones can enclose a fragment of a piece inside a
+  single other piece, or seal the lower root's chunk of the handle piece off with a crack
+  through the hole; either reads as a ring.
+- Decision: after ownership resolves, fracture.ts `foldIslands` finds connected pieces on
+  the grid that border exactly one other piece and never reach the rim. A fragment folds into
+  its neighbour; when it is the handle's own chunk, the surrounding piece joins the handle so
+  the strap stays whole. Crack positions are still solved against the pre-fold ownership
+  (`solvedOwners`); a fold only removes boundaries.
+- Rejected: dropping the per-root window (would bring back the shared outline under the
+  handle).
+- State/output mapping: `vessel.form = mug` -> resolveOwnership -> foldIslands -> owners ->
+  shards / seamPaths. Other forms skip it.
+- Files changed: src/app/kintsugi/fracture.ts, src/app/kintsugi-mug-fracture.test.ts (new
+  no-island test).
+- Verification: All 21 kintsugi suites / 126 tests pass; tsc clean apart from the existing
+  foot-clay test typing; strap one shard in all 40 sweep cases.
+- Risks: when the handle chunk is the island, the crack that sealed it disappears and the
+  strike junction can become a sharp bend (narrowest gap 0.0009 in the sweep).
+- Skipped checks: Full `verify:perf`; mug-only ownership change.
+
 ### Iteration - Split the mug handle zone per root so cracks run through the hole
 
 - Request: The crack-free area around the handle is still large and nearly every first

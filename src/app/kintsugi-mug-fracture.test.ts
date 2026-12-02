@@ -121,4 +121,18 @@ describe("kintsugi mug fracture", () => {
 
     expect(throughHole).toBe(true);
   });
+
+  it("kintsugi acceptance: mug strikes never leave a hollow island ring", () => {
+    // This strike used to ring the lower handle root: the handle's own chunk,
+    // sealed off by a crack through the hole, read as a gold loop joined to
+    // nothing. Islands fold into their surroundings instead.
+    for (const impacts of [
+      [{ s: 0.7327787775546313, theta: -0.7420998975634575 }],
+      [{ s: 0.6, theta: 1.2 }, ...nearHandle],
+    ]) {
+      const fracture = struckMug(impacts);
+
+      expect(fracture.seamPaths.some((path) => path.closed)).toBe(false);
+    }
+  });
 });
