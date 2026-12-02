@@ -3035,6 +3035,81 @@ self-running turntable, with PNG/JPG and MP4/WebM export.
 - Risks: the edge lift is sized from the measured facet height (0.0023); a much
   coarser shard tessellation on the ring could poke through again.
 
+### Iteration 9 - Clean shard corners for strikes near the vessel center
+
+- Request: the plate's shard edges were jagged (hooks, notches, sawtooth) when
+  struck near the center of the vessel.
+- Task type: fracture geometry, shard skin retreat (Tier 3, renderer output).
+- Reference inputs: user screenshot of a shattered plate with four jagged
+  spots circled around the center junction.
+- Docs/contracts read: AGENTS.md verification tiers; earlier iterations'
+  routing for fracture.ts.
+- Decision: fix the cause in fracture.ts. Retreat directions near the axis are
+  now smoothed over a real distance (one gap) along each edge, stopping at
+  corners. Each junction corner is then trimmed to the point where its two
+  pulled-back edges cross. Both steps apply only where grid columns bunch the
+  crack points toward the axis.
+- User-visible result: shard corners at a center strike end in one clean point.
+  The folded hooks and notches at every Y junction near the middle are gone.
+  Rims, walls and the gold paths are unchanged.
+- Source/reference checked: 2D plots of every shard's top-skin outline for
+  nine strikes around the plate center, compared against the previous code;
+  headless Chromium against the dev server showing the plate shattered at
+  center, held and reassembling.
+- Root cause: near the pole the grid rings converge, so crack points sit about
+  0.0001 apart while a junction pool opens the gap to about 0.028. The 16-pass
+  point relax then spans almost no distance, the retreat direction still swings
+  over the first few points, and a 0.028 push along a swinging direction folds
+  the edge into hooks. Offsetting both edges of a corner also leaves an
+  unclipped swallowtail.
+- Contract rules applied: renderer-technique-inventory (same pipeline, no new
+  pass); prefer-simple / no regression: gated by poleBunching so off-axis
+  geometry is byte-identical.
+- Alternatives rejected: a mitre scale at junction corners (no effect: the
+  folds came from the neighbours, not the corner); ungated distance smoothing
+  plus trim everywhere (moved rim and lip corners up to 5-11 cm on every
+  vessel); a pole-corner entry per shard (kept for pole-cracked strikes).
+- State/output mapping: fracture.ts adds poleBunching(x, z, gap), a gap-length
+  arc window over retreatDirections (corners stop the walk), per-owner pole
+  corners in retreatedPos, and trimCorner after the Taubin passes. Junction
+  ("j") and pole corners only, walked by distance (3x the corner retreat).
+- Files changed: src/app/kintsugi/fracture.ts.
+- Verification: tsc --noEmit clean; kintsugi vitest 128/128 (bowl gold freeze
+  included). Vertex diff against the previous build: plate [0.5], vase and
+  bowl [0.5] are byte-identical; other strikes move only vertices within
+  r < 0.2 of the axis; seamPaths identical everywhere. Plate outline crossings
+  near the center fell from 337 to 196 across 21 center strikes.
+- Skipped checks: full `verify:perf` is not required for this post-first-working
+  non-performance edit; the fracture adds one walk per near-axis boundary point.
+- Risks: a few junctions at r of about 0.06-0.1 still show a small fold of
+  about 3 mm, the same as before; the bowl and mug bases change near their
+  axis by the same rule.
+- Follow-up (dead-center strikes): the user still saw jagged tongues when the
+  plate was struck right at the center. Plots at impact s = 0 and 0.003
+  showed swallowtails about 15 mm long at the junction on the pole, while
+  s = 0.008 was clean. Root cause: a pole corner never retreats, so its trim
+  reach (3x its own retreat, floor 0.1 mm) was 0.3 mm and never reached the
+  crossing. Pole corners now reach by 3x the local junction gap. Dead-center
+  plots for seeds 3, 5, 7, 9, 11, 21 and 42 are clean, and the s = 0.008 plots
+  are unchanged. Verified with tsc (clean) and kintsugi vitest (128/128).
+- Follow-up 2 (skin overhang at the center): small teeth were still visible at
+  the corners. A per-shard solid fill of the top skin showed that interior grid
+  rings 15-60 mm from the axis lay inside the wide junction pool. The 4-ring
+  easing and the ring-1 clamp only slide them part of the way, so the skin
+  folded past the retreated edge in ragged overlapping sheets (they were not
+  visible in outline plots, and pushOrientedTriangle hides the flips). Added a
+  near-axis containment step after the clamp: any interior vertex within
+  0.15 m of the pole that sits behind its nearest retreated boundary point's
+  inward direction, and within 1.5 gaps of it, snaps onto that point.
+  - Verification: solid-fill plots now match the break-face outline at dead
+    center and at s = 0.02 on the plate, bowl and mug. Strikes at s = 0.3,
+    0.5 and 0.8 are identical on the plate, bowl and vase, and the mug moves
+    at most 1.6 mm. Near-center strikes change only the base, by up to
+    1.5 cm. Fracture build time is +5-20 ms. tsc is clean and kintsugi
+    vitest passes 128/128.
+  - Remaining risk: a few off-center junction folds at r of about 0.1-0.15
+    are unchanged (they are identical with the step disabled).
+
 ## Evidence
 
 - Source reviewed: user prompt requirements and supplied kintsugi bowl

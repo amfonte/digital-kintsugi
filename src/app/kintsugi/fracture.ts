@@ -2373,6 +2373,193 @@ export function buildFracture(
   // below). Modest relaxation is enough; the final EDGE smoothness is handled by
   // Taubin-smoothing the retreated positions, not by perfecting these normals.
   relaxNormals(retreatDirections, (key) => key.indexOf("|") + 1, 16);
+
+  // 0 where a crack's points are spaced widely enough for the 16-pass relax to
+  // span its gap, rising to 1 near the axis where the grid columns bunch them.
+  const poleBunching = (x: number, z: number, gap: number): number => {
+    const columnSpacing = Math.hypot(x, z) * dTheta;
+    const reachRatio = (9 * columnSpacing) / Math.max(gap, 1e-9);
+
+    return Math.max(0, Math.min(1, (1 - reachRatio) * 2));
+  };
+
+  // The relax above works in POINTS, not distance. Out on the wall crossings
+  // sit millimetres apart and 16 passes span a few centimetres, but near the
+  // pole the rings converge and crossings bunch up a tenth of a millimetre
+  // apart, so the same passes span almost nothing while a junction pool there
+  // opens the gap to ~3 cm. The direction still swings over that tiny span, and
+  // a 3 cm offset along a swinging direction sweeps the shard edge into hooks
+  // and folded teeth (a strike near the plate center). Average each direction
+  // again over a stretch of the shard's own edge as long as its gap, weighted
+  // by edge length so bunched points don't outvote the rest, stopping at
+  // corners. Where the points are already sparse this window holds only a few
+  // of them and the direction barely moves.
+  {
+    const pointByKey = new Map<string, KeyedPoint>();
+    const ownerNeighbors = new Map<string, string[]>();
+    const linkOwner = (a: string, b: string): void => {
+      if (a === b) {
+        return;
+      }
+
+      const forA = ownerNeighbors.get(a) ?? [];
+      const forB = ownerNeighbors.get(b) ?? [];
+
+      if (!forA.includes(b)) {
+        forA.push(b);
+      }
+
+      if (!forB.includes(a)) {
+        forB.push(a);
+      }
+
+      ownerNeighbors.set(a, forA);
+      ownerNeighbors.set(b, forB);
+    };
+
+    for (const segment of wallSegments) {
+      pointByKey.set(segment.a.key, segment.a);
+      pointByKey.set(segment.b.key, segment.b);
+
+      for (const owner of [segment.ownerA, segment.ownerB]) {
+        linkOwner(`${owner}|${segment.a.key}`, `${owner}|${segment.b.key}`);
+      }
+    }
+
+    const worldOf = new Map<string, { x: number; y: number; z: number }>();
+    const world = (pointKey: string): { x: number; y: number; z: number } => {
+      let position = worldOf.get(pointKey);
+
+      if (!position) {
+        const p = paramOf(pointByKey.get(pointKey)!);
+        const sample = surfaces.outerAt(p.theta, p.s);
+
+        position = { x: sample.x, y: sample.y, z: sample.z };
+        worldOf.set(pointKey, position);
+      }
+
+      return position;
+    };
+    const smoothed = new Map<string, { x: number; y: number; z: number }>();
+
+    for (const [key, direction] of retreatDirections) {
+      const cut = key.indexOf("|") + 1;
+      const pointKey = key.slice(cut);
+
+      if (pointKey === "pole" || !pointByKey.has(pointKey)) {
+        continue;
+      }
+
+      const here = world(pointKey);
+      const window = gapAt(here.x, here.y, here.z);
+      const length = Math.hypot(direction.x, direction.y, direction.z) || 1;
+      // The point itself stands for the half-edge on each side of it; seeded
+      // with a small floor so an isolated point keeps its own direction.
+      let sx = (direction.x / length) * 1e-6;
+      let sy = (direction.y / length) * 1e-6;
+      let sz = (direction.z / length) * 1e-6;
+      const maxSteps = 2000;
+
+      for (const first of ownerNeighbors.get(key) ?? []) {
+        let previous = key;
+        let current = first;
+        let travelled = 0;
+
+        for (let step = 0; step < maxSteps; step += 1) {
+          const currentPointKey = current.slice(cut);
+
+          // Stop at the next corner (a junction, the rim row, or a point wired
+          // to the pole). Blending across a corner averages the two edges'
+          // directions into a bisector, which rounds the inward offset into a
+          // scallop with the corner left sticking out of it. Each edge keeps
+          // its own direction instead, and the corner trim below meets them in
+          // one sharp point.
+          if (
+            currentPointKey === "pole" ||
+            currentPointKey.startsWith("j") ||
+            paramOf(pointByKey.get(currentPointKey)!).s >= 0.999 ||
+            (keyNeighbors.get(currentPointKey)?.has("pole") ?? false)
+          ) {
+            break;
+          }
+
+          const from = world(previous.slice(cut));
+          const to = world(currentPointKey);
+          const edge = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+          const vector = retreatDirections.get(current);
+
+          if (!vector) {
+            break;
+          }
+
+          const vectorLength = Math.hypot(vector.x, vector.y, vector.z) || 1;
+          // Each edge's length goes half to each end; fade toward the window.
+          const weight = edge * Math.max(0, 1 - travelled / window);
+
+          sx += (vector.x / vectorLength) * weight;
+          sy += (vector.y / vectorLength) * weight;
+          sz += (vector.z / vectorLength) * weight;
+          // ...and the other half to the point the walk came from.
+          const back = retreatDirections.get(previous)!;
+          const backLength = Math.hypot(back.x, back.y, back.z) || 1;
+
+          sx += (back.x / backLength) * weight;
+          sy += (back.y / backLength) * weight;
+          sz += (back.z / backLength) * weight;
+          travelled += edge;
+
+          if (travelled >= window) {
+            break;
+          }
+
+          const next = (ownerNeighbors.get(current) ?? []).filter((candidate) => candidate !== previous);
+
+          if (next.length !== 1) {
+            break;
+          }
+
+          previous = current;
+          current = next[0];
+        }
+      }
+
+      const total = Math.hypot(sx, sy, sz);
+
+      if (total <= 1e-12) {
+        continue;
+      }
+
+      // Only where the points are bunched, which is near the axis: the grid
+      // columns converge there, so a crack crossing them gets a point every
+      // radius * dTheta. The relax above spans roughly nine points; while that
+      // already reaches across the gap the edge is smooth at the offset's scale
+      // and keeps exactly the direction it had (the wall, the rim and the lip
+      // all do). The new average fades in as that span falls under the gap,
+      // fully by half of it.
+      const blend = poleBunching(here.x, here.z, window);
+
+      if (blend <= 0) {
+        continue;
+      }
+
+      const bx = (direction.x / length) * (1 - blend) + (sx / total) * blend;
+      const by = (direction.y / length) * (1 - blend) + (sy / total) * blend;
+      const bz = (direction.z / length) * (1 - blend) + (sz / total) * blend;
+      const blended = Math.hypot(bx, by, bz);
+
+      if (blended > 1e-12) {
+        smoothed.set(key, { x: bx / blended, y: by / blended, z: bz / blended });
+      }
+    }
+
+    for (const [key, direction] of smoothed) {
+      const target = retreatDirections.get(key)!;
+
+      target.x = direction.x;
+      target.y = direction.y;
+      target.z = direction.z;
+    }
+  }
   relaxNormals(
     wallNormalSums,
     (key) => key.indexOf("|", key.indexOf("|") + 1) + 1,
@@ -2520,6 +2707,34 @@ export function buildFracture(
     addRetreated(segment.ownerB, segment.b);
   }
 
+  // Each shard meeting the center gets its own pole corner, pinned and linked
+  // to its boundary like any junction, so the swallowtail trim below can pull
+  // it back to where that shard's two crack edges cross. Left at the shared
+  // pole, every shard's skin fanned out to the exact center under the open
+  // gap and folded over itself there.
+  for (const segment of wallSegments) {
+    if (segment.a.key !== "pole" && segment.b.key !== "pole") {
+      continue;
+    }
+
+    for (const owner of [segment.ownerA, segment.ownerB]) {
+      const key = `${owner}|pole`;
+
+      if (retreatedPos.has(key)) {
+        continue;
+      }
+
+      const o = surfaces.outerAt(0, 0);
+      const inr = surfaces.innerAt(0, 0);
+
+      retreatedPos.set(key, {
+        ix: inr.x, iy: inr.y, iz: inr.z, ix0: inr.x, iy0: inr.y, iz0: inr.z,
+        ox: o.x, oy: o.y, oz: o.z, ox0: o.x, oy0: o.y, oz0: o.z,
+        pin: true, s: 0,
+      });
+    }
+  }
+
   // Taubin smoothing (λ shrink then μ inflate) of the retreated positions along
   // each shard's own boundary. Build the adjacency DIRECTLY from retreatedPos
   // keys (two same-owner points joined by a wall segment) so it can never miss:
@@ -2603,6 +2818,273 @@ export function buildFracture(
     for (let pass = 0; pass < 14; pass += 1) {
       applyPass(0.62);
       applyPass(-0.66);
+    }
+
+    // Trim the swallowtail at every pinned corner. Offsetting both edges of a
+    // shard corner inward by the gap makes them CROSS a little way out from the
+    // corner (the offset of a corner is the meeting point of the offset edges,
+    // not the offset of the corner point), and each edge then runs on past that
+    // crossing into a thin folded tongue whose skin triangles flip over. The
+    // wide junction pools near a center strike made those tongues read as
+    // jagged notches and hooks along the shard edge. Walk both edges out from
+    // the corner, find where they cross on the local tangent plane, and
+    // collapse the corner plus everything between it and the crossing onto
+    // that point, so the shard ends in one clean corner.
+    const trimCorner = (cornerKey: string, face: "o" | "i"): boolean => {
+      const corner = retreatedPos.get(cornerKey)!;
+      const neighbors = rpNeighbors.get(cornerKey);
+
+      if (!neighbors || neighbors.length !== 2) {
+        return false;
+      }
+
+      const xKey = `${face}x` as const;
+      const yKey = `${face}y` as const;
+      const zKey = `${face}z` as const;
+      // Walk out far enough to reach the crossing however tightly the points
+      // bunch: by distance along the original edge (a few gaps), not by count,
+      // since near the pole a hundred points can span under a centimetre.
+      // A pole corner sits on the bare axis and never retreats, so its own
+      // offset says nothing about how far out its edges cross: reach by the
+      // junction gap there instead (a dead-center strike puts the whole
+      // junction on the pole, and a 0.3 mm reach left its tongues untrimmed).
+      const reach =
+        3 *
+        Math.max(
+          Math.hypot(
+            corner[xKey] - corner[`${face}x0`],
+            corner[yKey] - corner[`${face}y0`],
+            corner[zKey] - corner[`${face}z0`],
+          ),
+          cornerKey.endsWith("|pole")
+            ? gapAt(corner.ox0, corner.oy0, corner.oz0)
+            : 0,
+          1e-4,
+        );
+      const walk = (first: string): string[] => {
+        const chain = [cornerKey, first];
+        const maxSteps = 2000;
+        let travelled = 0;
+
+        while (chain.length < maxSteps && travelled < reach) {
+          const here = chain[chain.length - 1];
+          const herePos = retreatedPos.get(here)!;
+          const backPos = retreatedPos.get(chain[chain.length - 2])!;
+
+          travelled += Math.hypot(
+            herePos[`${face}x0`] - backPos[`${face}x0`],
+            herePos[`${face}y0`] - backPos[`${face}y0`],
+            herePos[`${face}z0`] - backPos[`${face}z0`],
+          );
+
+          // Stop at the next pinned corner; a pole corner's first step is
+          // itself pinned (pole-adjacent), so walk on through that one.
+          if (herePos.pin && !(chain.length === 2 && cornerKey.endsWith("|pole"))) {
+            break;
+          }
+
+          const next = (rpNeighbors.get(here) ?? []).filter(
+            (key) => key !== chain[chain.length - 2],
+          );
+
+          if (next.length !== 1 || chain.includes(next[0])) {
+            break;
+          }
+
+          chain.push(next[0]);
+        }
+
+        return chain;
+      };
+      const chainA = walk(neighbors[0]);
+      const chainB = walk(neighbors[1]);
+
+      // Tangent-plane basis at the corner: the plane through the corner and
+      // its two first neighbours is close enough on a smooth wall.
+      const p0 = corner;
+      const pa = retreatedPos.get(chainA[1])!;
+      const pb = retreatedPos.get(chainB[1])!;
+      const ax = pa[xKey] - p0[xKey];
+      const ay = pa[yKey] - p0[yKey];
+      const az = pa[zKey] - p0[zKey];
+      const bx = pb[xKey] - p0[xKey];
+      const by = pb[yKey] - p0[yKey];
+      const bz = pb[zKey] - p0[zKey];
+      const base = (() => {
+        const point = paramOf({
+          key: cornerKey.slice(cornerKey.indexOf("|") + 1),
+          s: corner.s,
+          theta: 0,
+        });
+        const sample = face === "o"
+          ? surfaces.outerAt(point.theta, point.s)
+          : surfaces.innerAt(point.theta, point.s);
+
+        return { nx: sample.nx, ny: sample.ny, nz: sample.nz };
+      })();
+      let ux = ax - (ax * base.nx + ay * base.ny + az * base.nz) * base.nx;
+      let uy = ay - (ax * base.nx + ay * base.ny + az * base.nz) * base.ny;
+      let uz = az - (ax * base.nx + ay * base.ny + az * base.nz) * base.nz;
+      let uLength = Math.hypot(ux, uy, uz);
+
+      if (uLength < 1e-12) {
+        ux = bx;
+        uy = by;
+        uz = bz;
+        uLength = Math.hypot(ux, uy, uz);
+      }
+
+      if (uLength < 1e-12) {
+        return false;
+      }
+
+      ux /= uLength;
+      uy /= uLength;
+      uz /= uLength;
+
+      const vx = base.ny * uz - base.nz * uy;
+      const vy = base.nz * ux - base.nx * uz;
+      const vz = base.nx * uy - base.ny * ux;
+      const flat = (key: string): [number, number] => {
+        const point = retreatedPos.get(key)!;
+        const dx = point[xKey] - p0[xKey];
+        const dy = point[yKey] - p0[yKey];
+        const dz = point[zKey] - p0[zKey];
+
+        return [dx * ux + dy * uy + dz * uz, dx * vx + dy * vy + dz * vz];
+      };
+      const flatA = chainA.map(flat);
+      const flatB = chainB.map(flat);
+      let best: { ia: number; ib: number; t: number; u: number } | null = null;
+
+      for (let ia = 0; ia + 1 < flatA.length; ia += 1) {
+        const [a0x, a0y] = flatA[ia];
+        const [a1x, a1y] = flatA[ia + 1];
+
+        for (let ib = 0; ib + 1 < flatB.length; ib += 1) {
+          // Both chains start at the corner itself; that shared point is not a
+          // crossing.
+          if (ia === 0 && ib === 0) {
+            continue;
+          }
+
+          // Two walks that reach the same point (a tiny shard) touch there;
+          // that is not a fold.
+          if (
+            chainA[ia + 1] === chainB[ib + 1] ||
+            chainA[ia + 1] === chainB[ib] ||
+            chainA[ia] === chainB[ib + 1]
+          ) {
+            continue;
+          }
+
+          const [b0x, b0y] = flatB[ib];
+          const [b1x, b1y] = flatB[ib + 1];
+          const rx = a1x - a0x;
+          const ry = a1y - a0y;
+          const sx = b1x - b0x;
+          const sy = b1y - b0y;
+          const denominator = rx * sy - ry * sx;
+
+          if (Math.abs(denominator) < 1e-18) {
+            continue;
+          }
+
+          const qx = b0x - a0x;
+          const qy = b0y - a0y;
+          const t = (qx * sy - qy * sx) / denominator;
+          const u = (qx * ry - qy * rx) / denominator;
+
+          if (t < 0 || t > 1 || u < 0 || u > 1) {
+            continue;
+          }
+
+          // Keep the crossing farthest out, so nested loops all go.
+          if (!best || ia + t + ib + u > best.ia + best.t + best.ib + best.u) {
+            best = { ia, ib, t, u };
+          }
+        }
+      }
+
+      if (!best) {
+        return false;
+      }
+
+      const a0 = retreatedPos.get(chainA[best.ia])!;
+      const a1 = retreatedPos.get(chainA[best.ia + 1])!;
+      const cross = {
+        x: a0[xKey] + (a1[xKey] - a0[xKey]) * best.t,
+        y: a0[yKey] + (a1[yKey] - a0[yKey]) * best.t,
+        z: a0[zKey] + (a1[zKey] - a0[zKey]) * best.t,
+      };
+      const collapse = (key: string): void => {
+        const point = retreatedPos.get(key)!;
+
+        point[xKey] = cross.x;
+        point[yKey] = cross.y;
+        point[zKey] = cross.z;
+      };
+
+      for (let index = 0; index <= best.ia; index += 1) {
+        collapse(chainA[index]);
+      }
+
+      for (let index = 0; index <= best.ib; index += 1) {
+        collapse(chainB[index]);
+      }
+
+      return true;
+    };
+
+    for (const [key, rp] of retreatedPos) {
+      if (!rp.pin) {
+        continue;
+      }
+
+      // Junction corners and pole corners only; the rim row and the points
+      // wired to the pole are pinned for smoothing, not corners of the shard.
+      const cornerPointKey = key.slice(key.indexOf("|") + 1);
+
+      if (!cornerPointKey.startsWith("j") && cornerPointKey !== "pole") {
+        continue;
+      }
+
+      // ...and only where the points bunch toward the axis, the one place the
+      // offset outruns them; elsewhere every corner keeps its tuned shape.
+      if (poleBunching(rp.ox0, rp.oz0, Math.max(gapAt(rp.ox0, rp.oy0, rp.oz0), 1e-9)) <= 0) {
+        continue;
+      }
+
+      for (const face of ["o", "i"] as const) {
+        if (trimCorner(key, face) || !key.endsWith("|pole")) {
+          continue;
+        }
+
+        // A pole corner whose edges never cross (an open, reflex wedge, or
+        // more than two cracks bounding one shard there) sits between its
+        // retreated neighbours rather than out at the bare center.
+        const neighbors = rpNeighbors.get(key) ?? [];
+
+        if (neighbors.length === 0) {
+          continue;
+        }
+
+        let x = 0;
+        let y = 0;
+        let z = 0;
+
+        for (const neighborKey of neighbors) {
+          const neighbor = retreatedPos.get(neighborKey)!;
+
+          x += neighbor[`${face}x`];
+          y += neighbor[`${face}y`];
+          z += neighbor[`${face}z`];
+        }
+
+        rp[`${face}x`] = x / neighbors.length;
+        rp[`${face}y`] = y / neighbors.length;
+        rp[`${face}z`] = z / neighbors.length;
+      }
     }
   }
 
@@ -2878,6 +3360,156 @@ export function buildFracture(
         });
       }
     }
+
+    // ---- Near-axis containment -----------------------------------------------
+    // Toward the axis the junction gap outruns whole grid rings: on a
+    // dead-center strike a ring ~15 mm out lies wholly inside the gap pool, the
+    // eased band only slides it a fraction of the way, and the skin folds back
+    // over the shard corner as jagged teeth. There, snap any interior vertex
+    // that sits outside the retreated outline (behind its nearest boundary
+    // point's inward retreat) onto that boundary point, so the spare skin
+    // collapses onto the edge instead of poking past it. Gated by
+    // poleBunching, so the rest of every vessel keeps its tuned skin.
+    {
+      type Anchor = { x: number; y: number; z: number; nx: number; ny: number; nz: number };
+      const anchors = new Map<string, { o: Anchor[]; i: Anchor[] }>();
+
+      // Every boundary point within reach of the bunched zone, not just those
+      // inside it: a vertex must see its own shard's nearest edge, or it would
+      // test against an edge on the far side and be snapped across the shard.
+      for (const [key, rp] of retreatedPos) {
+        if (Math.hypot(rp.ox0, rp.oz0) > 0.3) {
+          continue;
+        }
+
+        const owner = key.slice(0, key.indexOf("|"));
+        const list = anchors.get(owner) ?? { i: [], o: [] };
+
+        anchors.set(owner, list);
+
+        for (const face of ["o", "i"] as const) {
+          const x = rp[`${face}x`];
+          const y = rp[`${face}y`];
+          const z = rp[`${face}z`];
+          const nx = x - rp[`${face}x0`];
+          const ny = y - rp[`${face}y0`];
+          const nz = z - rp[`${face}z0`];
+          const length = Math.hypot(nx, ny, nz);
+
+          if (length > 1e-6) {
+            list[face].push({ nx: nx / length, ny: ny / length, nz: nz / length, x, y, z });
+          }
+        }
+      }
+
+      // Inward test against the nearest boundary location; points stacked on
+      // one spot (a collapsed corner chain) vote together.
+      const snapTarget = (
+        list: Anchor[],
+        x: number,
+        y: number,
+        z: number,
+        limit: number,
+      ): Anchor | null => {
+        let best = Infinity;
+
+        for (const anchor of list) {
+          best = Math.min(best, Math.hypot(anchor.x - x, anchor.y - y, anchor.z - z));
+        }
+
+        // Spare skin in the gap lies within a gap width of the edge; anything
+        // farther is the shard's own interior.
+        if (!(best <= limit)) {
+          return null;
+        }
+
+        let nx = 0;
+        let ny = 0;
+        let nz = 0;
+        let hit: Anchor | null = null;
+
+        for (const anchor of list) {
+          if (Math.hypot(anchor.x - x, anchor.y - y, anchor.z - z) <= best + 1e-6) {
+            nx += anchor.nx;
+            ny += anchor.ny;
+            nz += anchor.nz;
+            hit = anchor;
+          }
+        }
+
+        if (!hit || (x - hit.x) * nx + (y - hit.y) * ny + (z - hit.z) * nz >= 0) {
+          return null;
+        }
+
+        return hit;
+      };
+      const contained = new Set<string>();
+      const pole = surfaces.outerAt(0, 0);
+      // The junction pool's skin overhang reaches about 15 cm out on the plate.
+      const containReach = 0.15;
+
+      for (const { owner, polygon } of pendingPolygons) {
+        const list = anchors.get(String(owner));
+
+        if (!list) {
+          continue;
+        }
+
+        for (const point of polygon) {
+          const kp = point as KeyedPoint;
+
+          if (
+            kp.key === undefined ||
+            kp.key === "pole" ||
+            ("boundary" in point && point.boundary)
+          ) {
+            continue;
+          }
+
+          const key = `${owner}|${kp.key}`;
+
+          if (contained.has(key) || retreatedPos.has(key)) {
+            continue;
+          }
+
+          contained.add(key);
+
+          const p = paramOf(point);
+          const o = surfaces.outerAt(p.theta, p.s);
+
+          // Only on the base disc around the pole, measured from the pole
+          // itself (a world radius would also catch a narrow neck or foot).
+          if (Math.hypot(o.x - pole.x, o.y - pole.y, o.z - pole.z) > containReach) {
+            continue;
+          }
+
+          const inr = surfaces.innerAt(p.theta, p.s);
+          const d = interiorDisp.get(key) ?? {
+            dix: 0, diy: 0, diz: 0, dox: 0, doy: 0, doz: 0,
+          };
+          const next = { ...d };
+          const limit = 1.5 * gapAt(o.x, o.y, o.z);
+          const snapO = snapTarget(list.o, o.x + d.dox, o.y + d.doy, o.z + d.doz, limit);
+          const snapI = snapTarget(list.i, inr.x + d.dix, inr.y + d.diy, inr.z + d.diz, limit);
+
+          if (snapO) {
+            next.dox = snapO.x - o.x;
+            next.doy = snapO.y - o.y;
+            next.doz = snapO.z - o.z;
+          }
+
+          if (snapI) {
+            next.dix = snapI.x - inr.x;
+            next.diy = snapI.y - inr.y;
+            next.diz = snapI.z - inr.z;
+          }
+
+          if (snapO || snapI) {
+            interiorDisp.set(key, next);
+          }
+        }
+      }
+    }
   }
 
   const retreatedOuter = (
@@ -2932,7 +3564,10 @@ export function buildFracture(
       polygon.forEach((point, index) => {
         const keyed = point as KeyedPoint;
 
-        if ("boundary" in point && point.boundary) {
+        if (
+          ("boundary" in point && point.boundary) ||
+          (keyed.key === "pole" && retreatedPos.has(`${owner}|pole`))
+        ) {
           // Read the shared, Taubin-smoothed retreated position (same one the wall
           // uses) so the skin edge is smooth and watertight with the crack wall.
           outer[index] = retreatedOuter(owner, keyed, outer[index]);
