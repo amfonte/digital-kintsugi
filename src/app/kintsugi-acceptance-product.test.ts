@@ -446,7 +446,7 @@ describe("kintsugi product acceptance", () => {
       readKintsugiSettings(stateWithValues({ [kintsugiTargets.autoRotate]: false }))
         .autoRotate,
     ).toBe(false);
-    expect(readKintsugiSettings(stateWithValues({})).autoRotate).toBe(true);
+    expect(readKintsugiSettings(stateWithValues({})).autoRotate).toBe(false);
   });
 
   it("kintsugi acceptance: easing reshapes revolution timing", () => {

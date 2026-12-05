@@ -84,7 +84,7 @@ export type KintsugiSettings = {
 };
 
 export const defaultKintsugiSettings: KintsugiSettings = {
-  autoRotate: true,
+  autoRotate: false,
   background: "#242424",
   easing: "linear",
   glazePreset: defaultGlazePresetId,

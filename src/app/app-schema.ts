@@ -21,7 +21,7 @@ export const appSchema = defineToolcraft({
         {
           controls: {
             autoRotate: {
-              defaultValue: true,
+              defaultValue: false,
               description:
                 "Spins the vessel one full revolution per turntable loop for preview and video export.",
               label: "Auto-rotate",

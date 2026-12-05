@@ -239,7 +239,7 @@ export const appAcceptance: readonly ToolcraftComponentAcceptance[] = [
     evidence: "product-output",
     expectedObservable:
       "Once the turntable has run past the start of its loop, turning Auto-rotate off snaps the vessel back to its base pose.",
-    fixture: "Turntable left running long enough that the yaw is non-zero.",
+    fixture: "Auto-rotate switched on and the turntable left running long enough that the yaw is non-zero.",
     id: "turntable-autorotate",
     kind: "control",
     target: "turntable.autoRotate",

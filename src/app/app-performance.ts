@@ -265,7 +265,7 @@ export const appPerformance: ToolcraftPerformanceConfig = defineToolcraftPerform
       budget: changeBudget,
       controlLabel: "Auto-rotate",
       expectedObservable: "The vessel pose snaps to the base orientation.",
-      fixture: "Turntable left running so yaw is non-zero.",
+      fixture: "Auto-rotate switched on and the turntable left running so yaw is non-zero.",
       id: "perf-autorotate-change",
       interaction: "control-change",
       target: "turntable.autoRotate",
