@@ -1965,7 +1965,13 @@ export class KintsugiSceneManager {
       return { angularVelocity, bodyPositions, linearVelocity, position, quaternion };
     });
 
-    this.fallSim = new ShardFallSimulation(inputs, cellSize, { hopSpeed });
+    // Tall vessels break into upper pieces resting on lower ones; those are
+    // shaken off the pile. Bowl and plate pieces start low and lie flat, so
+    // their fall is left exactly as it was.
+    const clearStacks =
+      this.appliedVesselPreset === "vase" || this.appliedVesselPreset === "mug";
+
+    this.fallSim = new ShardFallSimulation(inputs, cellSize, { clearStacks, hopSpeed });
   }
 
   private endFall(): void {

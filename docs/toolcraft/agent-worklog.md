@@ -3252,6 +3252,56 @@ self-running turntable, with PNG/JPG and MP4/WebM export.
   (the usual three). No page errors. Remaining: the vase's big wall piece can
   still roll slowly for a second or two; that is a real roll, unchanged.
 
+### Iteration 12 - Vase and mug pieces come apart instead of staying stacked
+
+- Request: on the vase and mug, pieces stay floating or stacked on other pieces
+  after the break (a shoulder ring sitting on the body, mug rim pieces resting
+  on the lower wall); break them apart further so the first or second strike
+  rarely ends like that.
+- Task type: renderer physics tuning (Tier 3); no control, schema, timeline,
+  export or fracture/gold change.
+- User-visible result: vase and mug pieces slide and tumble off the pieces
+  below them and land on the floor. Bowl and plate falls are unchanged.
+- Source/reference checked: the user's four screenshots; a headless harness
+  (vite-node) that builds the real fracture and runs the same
+  ShardFallSimulation over 40 random one- and two-strike breaks per vessel,
+  counting pieces whose lowest point rests above 0.06x the vessel size; GPU
+  Chromium captures of vase and mug strikes on the dev server.
+- Reference inputs: the user's screenshots and description.
+- Docs/contracts read: AGENTS.md verification tiers and edit surface.
+- Root cause: a tall vessel's crack zig-zags or climbs, so it cradles the
+  upper piece on the lower one; the launch knock is gone within a frame, and
+  the piece sits in place (centre moved about 0.02). Baseline: 20/40 vase
+  breaks and 7/40 mug breaks left a piece stacked.
+- Decision: `clearStacks` option (vase and mug only). New
+  `shard-rest-nudges.ts` holds the rest-pose nudges: the existing propped-edge
+  tip (moved out of shard-physics.ts unchanged) and a new stack knock. A piece
+  that barely moved in the last 0.2 s window while its lowest point is above
+  0.06x the vessel size gets an outward push, a small lift to unhook the crack,
+  and a tumble, up to 4 times within the first 2.2 s. Shard-on-shard friction
+  is 0.3 for these vessels (glaze on glaze), while the floor keeps 0.75 via the
+  Max combine rule. Result: vase 1/40, mug 2/40 (a piece fallen inside the cup,
+  and one lying low on a flat piece); bowl 0/20 before and after.
+- Bug fixed on the way: a crack-tip patch of one triangle has no 3D hull, and
+  Rapier's createCollider threw, aborting the strike (1 of 40 mug breaks). Such
+  patches are now skipped; neighbouring patches cover the spot.
+- Alternatives rejected: a bigger outward launch scaled by height (vase 20 ->
+  6, mug 7 -> 3, and pieces fly further); more spin (no gain); more cracks per
+  strike (would change the dialed-in gold layout); retrying knocks in rotated
+  directions (no measurable gain). An apparent stuck vase cap in one browser
+  capture was a piece lying on the floor behind the standing body; per-window
+  logs showed every lowest point at about 0.01.
+- State/output mapping: scene.ts startFall passes clearStacks for the vase and
+  mug presets; shard-physics.ts runs the knock in closeWindow.
+- Verification: tsc clean; vitest src 345/348 (the usual three); harness
+  numbers above. GPU Chromium: five vase and five mug strikes (one second
+  strike each) show pieces on the floor, no page errors.
+- Skipped checks: full `verify:perf`; the step count and collider count are
+  unchanged.
+- Risks: the knock adds a visible extra shove to a piece that would have stayed
+  on the pile, which is the point; a piece that falls inside the mug can still
+  stay there.
+
 ## Evidence
 
 - Source reviewed: user prompt requirements and supplied kintsugi bowl

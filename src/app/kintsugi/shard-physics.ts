@@ -3,9 +3,15 @@ import type * as THREE from "three";
 import {
   buildPatchHulls,
   measureShardShape,
-  rotateByQuaternion,
   type ShardShape,
 } from "./shard-shape";
+import {
+  knockIfStacked,
+  stackedMaxKnocks,
+  stackedShardFriction,
+  stackedUntilSeconds,
+  tipIfPropped,
+} from "./shard-rest-nudges";
 
 // Rigid-body fall for a struck vessel. The shards drop onto the floor plane the
 // vessel stands on (world y = 0), knock into each other, and come to rest the way
@@ -57,6 +63,9 @@ export type ShardBodyInput = {
 // start its landing clocks only once the pieces come back down.
 export type ShardFallOptions = {
   hopSpeed?: number;
+  // Tall vessels (vase, mug): knock pieces off the pile instead of letting them
+  // rest on other pieces (see knockIfStacked), and let glaze slide on glaze.
+  clearStacks?: boolean;
 };
 
 export type ShardBodyPose = {
@@ -133,19 +142,10 @@ const sleepStillTurnRad = 0.015;
 const maxHorizontalSpeed = 1.4;
 const maxRisingSpeed = 0.6;
 const maxSpinRadPerSecond = 9;
-// Propped-up check. A thin curved piece can come to rest standing on an edge --
-// an arc of the vase shoulder standing like an arch, a wall piece on its rim.
-// Those poses are marginally stable, so a real piece is almost always knocked
-// over, but the solver happily holds them. A quiet piece whose centre of mass
-// sits this many times its own thickness above its lowest point is standing,
-// and gets a small tip over its thin side (the way a standing card falls along
-// its face normal). Lying pieces, and deep ones like the bowl's base, are never
-// above this, so their real rest poses are left alone.
-// Applies to any piece not actively tumbling -- a propped piece often wobbles
-// in place rather than going still -- with a short cooldown between nudges.
+// Pieces standing on an edge get tipped over (see tipIfPropped). Applies to
+// any piece not actively tumbling -- a propped piece often wobbles in place
+// rather than going still -- with a short cooldown between nudges.
 const proppedFromSeconds = 1;
-const proppedHeightFactor = 1.3;
-const proppedTipRadPerSecond = 2.4;
 const proppedMaxNudges = 3;
 const proppedMaxTurnRad = 0.3;
 const proppedCooldownWindows = 2;
@@ -163,6 +163,7 @@ export class ShardFallSimulation {
   private readonly shapes: ShardShape[] = [];
   private readonly nudges: number[] = [];
   private readonly nudgeCooldown: number[] = [];
+  private readonly stackKnocks: number[] = [];
   private readonly settled: boolean[] = [];
   private readonly bodyColliders: RapierCollider[][] = [];
   // Rigid-body handle -> shard index, to find which shards touch which.
@@ -194,6 +195,7 @@ export class ShardFallSimulation {
   private readonly hopSpeed: number;
   private readonly hopSeconds: number;
   private readonly hopRisingSeconds: number;
+  private readonly clearStacks: boolean;
 
   constructor(
     shards: readonly ShardBodyInput[],
@@ -214,6 +216,9 @@ export class ShardFallSimulation {
     this.hopSpeed = Math.max(0, options.hopSpeed ?? 0);
     this.hopRisingSeconds = this.hopSpeed / -gravityY;
     this.hopSeconds = 2 * this.hopRisingSeconds;
+    this.clearStacks = options.clearStacks ?? false;
+
+    const shardFriction = this.clearStacks ? stackedShardFriction : friction;
 
     this.world = new api.World({ x: 0, y: gravityY, z: 0 });
     this.world.timestep = fixedStepSeconds;
@@ -223,7 +228,10 @@ export class ShardFallSimulation {
     const floor = this.world.createRigidBody(api.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
 
     this.world.createCollider(
-      api.ColliderDesc.cuboid(40, 0.5, 40).setFriction(friction).setRestitution(restitution),
+      api.ColliderDesc.cuboid(40, 0.5, 40)
+        .setFriction(friction)
+        .setFrictionCombineRule(api.CoefficientCombineRule.Max)
+        .setRestitution(restitution),
       floor,
     );
 
@@ -260,17 +268,26 @@ export class ShardFallSimulation {
         }
 
         desc
-          .setFriction(friction)
+          .setFriction(shardFriction)
           .setRestitution(restitution)
           .setDensity(1)
           .setActiveHooks(api.ActiveHooks.FILTER_CONTACT_PAIRS);
-        colliders.push(this.world.createCollider(desc, body));
+
+        // A patch whose triangles are all coplanar (a lone triangle at a crack
+        // tip) has no 3D hull: the desc is built, but createCollider throws,
+        // which aborted the whole strike. Its neighbours cover the spot.
+        try {
+          colliders.push(this.world.createCollider(desc, body));
+        } catch {
+          continue;
+        }
       }
 
       this.bodies.push(body);
       this.shapes.push(measureShardShape(shard.bodyPositions));
       this.nudges.push(0);
       this.nudgeCooldown.push(0);
+      this.stackKnocks.push(0);
       this.settled.push(false);
       this.bodyIndex.set(body.handle, this.bodies.length - 1);
       this.bodyColliders.push(colliders);
@@ -472,76 +489,30 @@ export class ShardFallSimulation {
         return;
       }
 
-      const shape = this.shapes[index];
-      const r = body.rotation();
-      const t = body.translation();
-      const com = body.worldCom();
-      // Lowest point, and the middle of the points near it: roughly what the
-      // piece is standing on.
-      let minY = Number.POSITIVE_INFINITY;
-      const world: number[] = [];
-
-      for (let i = 0; i < shape.samples.length; i += 3) {
-        const [x, y, z] = rotateByQuaternion(
-          r,
-          shape.samples[i],
-          shape.samples[i + 1],
-          shape.samples[i + 2],
-        );
-
-        world.push(x + t.x, y + t.y, z + t.z);
-        minY = Math.min(minY, y + t.y);
-      }
-
-      if (com.y - minY <= proppedHeightFactor * shape.thickness) {
+      if (!tipIfPropped(body, this.shapes[index])) {
         return;
       }
 
-      const band = shape.thickness * 0.25;
-      let sx = 0;
-      let sz = 0;
-      let sn = 0;
-
-      for (let i = 0; i < world.length; i += 3) {
-        if (world[i + 1] <= minY + band) {
-          sx += world[i];
-          sz += world[i + 2];
-          sn += 1;
-        }
-      }
-
-      const [nx, , nz] = rotateByQuaternion(r, ...shape.thinAxis);
-      const horizontal = Math.hypot(nx, nz);
-
-      if (horizontal < 0.2) {
-        return;
-      }
-
-      // Fall across the thin side, toward whichever way the weight already leans.
-      let fx = nx / horizontal;
-      let fz = nz / horizontal;
-      const leanX = sn > 0 ? com.x - sx / sn : 0;
-      const leanZ = sn > 0 ? com.z - sz / sn : 0;
-
-      if (leanX * fx + leanZ * fz < 0) {
-        fx = -fx;
-        fz = -fz;
-      }
-
-      // Rotating about up x f carries the top of the piece toward f.
-      const w = body.angvel();
-
-      body.setAngvel(
-        {
-          x: w.x + fz * proppedTipRadPerSecond,
-          y: w.y,
-          z: w.z - fx * proppedTipRadPerSecond,
-        },
-        true,
-      );
       this.unsettle(index);
       this.nudges[index] += 1;
       this.nudgeCooldown[index] = proppedCooldownWindows;
+    });
+  }
+
+  private clearStackedPieces(): void {
+    const vesselSize = this.speedScale;
+
+    this.bodies.forEach((body, index) => {
+      const motion = this.lastWindowMotion[index];
+
+      if (
+        motion &&
+        this.stackKnocks[index] < stackedMaxKnocks &&
+        knockIfStacked(body, this.shapes[index], index, vesselSize, motion[0])
+      ) {
+        this.unsettle(index);
+        this.stackKnocks[index] += 1;
+      }
     });
   }
 
@@ -575,6 +546,10 @@ export class ShardFallSimulation {
 
     this.quietWindows =
       travel < this.restTravel && turn < restTurnRad ? this.quietWindows + 1 : 0;
+
+    if (this.clearStacks && this.landedClock() < stackedUntilSeconds) {
+      this.clearStackedPieces();
+    }
 
     if (this.landedClock() >= proppedFromSeconds) {
       this.tipProppedPieces();
