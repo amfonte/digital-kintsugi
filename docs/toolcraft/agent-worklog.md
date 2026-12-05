@@ -3110,6 +3110,148 @@ self-running turntable, with PNG/JPG and MP4/WebM export.
   - Remaining risk: a few off-center junction folds at r of about 0.1-0.15
     are unchanged (they are identical with the step disabled).
 
+### Iteration 10 - Shards fall to the floor with real physics, then reassemble
+
+- Request: instead of drifting outward, the struck vessel's shards should fall
+  onto the floor plane with collision physics, react to each other, come to
+  rest naturally (never balanced on an edge), then after a brief pause
+  reassemble with the gold seams. Work on a branch (shards-fall-physics).
+- Task type: renderer animation and new dependency (Tier 3, plus a dependency
+  change); no control, schema, timeline, export or seam-geometry change.
+- User-visible result: a strike knocks the pieces away from the blow and they
+  drop onto the floor the vessel stands on, tumble, collide, and settle. About
+  0.9 s after they are down, each piece lifts and flies home along an arc, and
+  the gold pours as before. Plate pieces mostly stay where they lie; vase wall
+  sections can roll.
+- Source/reference checked: threejs-webgl skill (scene graph and transforms);
+  Rapier 0.21 typings (convex hulls, physics hooks, sleeping, worldCom);
+  headless Chromium against the dev server for every form, with per-window
+  motion logs and screenshot sequences.
+- Reference inputs: the user's description only.
+- Docs/contracts read: AGENTS.md verification tiers and runtime contract.
+- Decision: new `shard-physics.ts` (Rapier world, lazily loaded as a WASM
+  chunk) and `shard-shape.ts` (pure shape helpers). Each shard is one rigid
+  body whose collider is many small rounded convex hulls, one per 3D-grid patch
+  of its surface, so concave pieces have no invisible lid. scene.ts converts
+  between world body poses and pivot-local mesh poses, so the turntable can keep
+  turning.
+- Root causes found while tuning: (1) resting pieces chattered forever, from
+  sharp hulls of near-flat patches flipping contact normals; fixed with rounded
+  hulls, a windowed net-motion rest test, and sleeping quiet,
+  non-accelerating pieces. (2) A vase neck wedged in its body was fired out by
+  penetration correction; fixed by capping sideways and rising speed and spin.
+  (3) Thin bands stood propped on their ends; fixed by tipping pieces whose
+  centre of mass sits more than 1.3x their PCA thickness above their lowest
+  point.
+- Contract rules applied: canvas-no-app-ui unchanged; animation runs on
+  wall-clock time with a fixed 60 Hz step, so low fps does not change the
+  outcome; viewport suspension pauses the simulation; export settles to the
+  repaired vessel as before.
+- Alternatives rejected: one convex hull per shard (lid over concave pieces);
+  heavy late damping (turned real toppling into slow motion); 120 Hz steps (no
+  change); freezing pieces at a time cap (visible stop). Instead the simulation
+  keeps running through the pause, and the repair flies each piece from wherever
+  it actually is.
+- State/output mapping: scene.ts adds startFall, endFall, repairProgress and
+  restPoses. strikeVessel no longer runs a timed shatter; the repair is
+  scheduled when the simulation reports the pieces are down (at most 3 s). Strikes
+  are ignored until Rapier has loaded (it starts loading at scene creation).
+- Files changed: src/app/kintsugi/scene.ts, src/app/kintsugi/shard-physics.ts,
+  src/app/kintsugi/shard-shape.ts, package.json, package-lock.json.
+- Verification: tsc --noEmit clean; vitest src/app 345/348 (the same three
+  known baseline failures); npm run build passes, with Rapier in its own lazy
+  chunk; browser runs for bowl, plate, vase and mug and three stacked bowl
+  strikes show no page errors. A physics step takes 1.8-2.5 ms (median) at the
+  stacked-strike piece count.
+- Skipped checks: full `verify:perf`. This is a post-first-working feature
+  pass; only per-step cost was measured.
+- Risks: the Rapier chunk is 1.7 MB gzipped (loaded after first paint). Vase
+  wall sections can roll partly out of frame. A piece leaning against another
+  piece is left leaning, which is physically valid.
+
+### Iteration 11 - Low vessels hop on the strike so the fall is visible
+
+- Request: the plate sits so close to the floor that its pieces seemed to jump
+  straight to the broken state; show them falling even over a short distance.
+- Task type: renderer animation tuning (Tier 3); no control, schema, timeline
+  or export change.
+- User-visible result: a struck plate's pieces pop up about 0.4 units, each to
+  a slightly different height, then fall back, land and settle in about 1.1 s.
+  The bowl, vase and mug break exactly as before.
+- Source/reference checked: headless Chromium against the dev server, with a
+  temporary per-0.1 s log of the lowest and highest piece and the farthest
+  piece from the axis; center, front-rim and side-rim plate strikes.
+- Reference inputs: the user's description only.
+- Docs/contracts read: AGENTS.md verification tiers.
+- Decision: if a vessel's world-space top sits lower than 0.3x its size, every
+  piece gets an upward launch big enough to reach that drop height
+  (`shardHopSpeed` from gravity), varied 0.75-1.2x by the shard's seeded delay.
+  Only the plate qualifies: it stands at 0.17 against 0.6, while the closest
+  other vessel, the bowl, stands at 0.77 against 0.61. The simulation takes
+  `hopSpeed`, lifts its rising-speed cap until the peak, and starts its landing
+  clocks (damping ramp, propped check, sleep, the minimum and maximum fall time)
+  after the hop's airtime.
+- Root cause found while tuning: the hop gives about 0.6 s of air instead of
+  about 0.1 s, so the unchanged sideways kick and spin carried a piece off the
+  frame, and turned big plate halves 40-85 degrees until they landed on each
+  other's edges. Both are scaled by 0.4 while hopping.
+- Alternatives rejected: raising the whole plate before the break (no physical
+  cause); a per-piece minimum height (would also lift the bowl's base piece).
+- State/output mapping: scene.ts startFall measures the world box and computes
+  hopSpeed; shard-physics.ts adds ShardFallOptions and landedClock.
+- Verification: tsc clean; vitest src 345/348 (the same three baseline
+  failures); build passes. In the browser, the bowl, vase and mug log hopSpeed
+  0. Plate strikes reach a peak of 0.55-0.74, and the farthest piece rests
+  0.58-1.27 from the axis. No page errors.
+- Skipped checks: full `verify:perf`; the step count and colliders did not
+  change.
+- Risks: a plate piece can come to rest on top of a neighbour (a physically
+  valid stack).
+- Follow-up: the user found the hop too strong, so minDropFraction went from
+  0.3 to 0.2 (hop about 0.23 units instead of 0.43). The user saw no change at
+  0.2 (the served code was confirmed current; the peak fell from 0.74 to 0.45,
+  too little to notice), so it went to 0.13. The hop is now about 0.09 units;
+  the highest piece peaks at 0.24, and the pieces land within about 0.4 s and
+  stay close together.
+- Follow-up (all vessels): the user found the move back into shape
+  over-emphasised. The homeward arc peak went from 0.16 to 0.04 of the vessel
+  size, the ease from cubic (peak speed 3x average) to sine (about 1.6x), and
+  the flight from 1.5 s to 1.7 s. A browser capture of the bowl shows the
+  pieces gliding home low and the gold pour unchanged, with no page errors;
+  tsc is clean.
+- Follow-up (all vessels): the user found the reassembly too slow, with the
+  gold starting before the pieces were in place. Root cause: the reveal gate
+  opened at 0.85x the flight time and ignored the per-piece stagger (up to
+  0.32 s), so staggered pieces were still flying. The flight is now 1 s with
+  at most 0.2 s of stagger (1.2 s in all, down from 2.02 s). The gold gate
+  opens 0.15 s before the last possible docking; the reveal's ~0.27 s of
+  invisible lead padding means no gold shows until every piece is home. A
+  browser frame sequence of the bowl confirms the vessel is whole before the
+  first gold appears; no page errors.
+- Follow-up (all vessels): the user saw pieces wobble, stop, then wobble again
+  before the repair, worse with more shards or overlapping pieces. Root cause,
+  from per-window logs of a three-strike bowl (13 shards): the rest test called
+  `body.sleep()` on any piece quiet for two windows, even when it touched a
+  piece that was still moving. `sleep()` zeroes the velocity (a visible
+  freeze), and Rapier wakes every body in a touching group when any of them
+  moves, so the same pieces were slept and woken again every 0.2 s window (one
+  piece 7 times in 1.7 s). Fix in shard-physics.ts: a quiet piece is now
+  "settled" (damping raised to 5 linear / 12 angular, so its last rock dies
+  out smoothly) and is released back to the landed damping only if it clearly
+  moves again (toppling or knocked). Sleep happens per touching group, and only
+  once every awake piece in the group is under a degree a window. Rejected:
+  heavy damping for every piece (slows real topples, rejected in iteration 10);
+  sleeping a piece only when its direct neighbours are still (Rapier still
+  wakes it through a chain of contacts); more internal solver iterations (a
+  six-run sweep showed no clear gain for the extra cost). A settled piece that
+  starts speeding up (a roll or topple under way) is released at once, so it
+  never plays in slow motion. Verification: the same strike now sleeps pieces
+  once instead of repeatedly; across six multi-strike bowl runs and one
+  plate, vase and mug strike each, re-moves after a piece goes still are 0-2
+  per fall, and no piece is put back to sleep. tsc clean; vitest src 345/348
+  (the usual three). No page errors. Remaining: the vase's big wall piece can
+  still roll slowly for a second or two; that is a real roll, unchanged.
+
 ## Evidence
 
 - Source reviewed: user prompt requirements and supplied kintsugi bowl

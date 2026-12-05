@@ -18,6 +18,14 @@ import { finishPlateSeam } from "./plate-seam-finish";
 import { finishVaseSeam, seatPlateWall, seatVaseShards } from "./vase-seam-fins";
 import { buildSeamGeometry, type SeamGeometrySource } from "./seams";
 import {
+  isShardPhysicsReady,
+  loadShardPhysics,
+  ShardFallSimulation,
+  shardHopSpeed,
+  type ShardBodyInput,
+  type ShardBodyPose,
+} from "./shard-physics";
+import {
   addStudioLighting,
   configureKintsugiRenderer,
   createGoldEnvironment,
@@ -126,10 +134,6 @@ export const crackBranching = 35;
 // but read thin on screen, so the mug keeps more of the bowl's absolute width.
 export const mugSeamScale = 0.75;
 
-// How far the shards fly apart at the top of the shatter beat, as a percentage
-// of the 1.7-unit scatter envelope. Baked at the old default: the spread is only
-// on screen for the second between the break and the gold.
-const shatterSpread = 18;
 
 export type ExportSession = {
   dispose: () => void;
@@ -269,10 +273,36 @@ const seamScale = 0.006;
 const seamGoldWidth = 10 * seamScale * 0.9;
 // Gold bead height above the clay. Baked from the retired Relief slider at 1.
 const seamGoldRelief = 1 * seamScale * 0.85;
-const shatterDurationSeconds = 1.15;
-const repairDurationSeconds = 0.95;
-// Beat the vessel holds at full spread before it gathers itself back together.
-const shatterHoldSeconds = 1.0;
+// The break is a rigid-body fall (see shard-physics.ts): it lasts as long as
+// the pieces take to come to rest. Then the vessel lies in pieces for this beat
+// before it gathers itself back together.
+const fallPauseSeconds = 0.9;
+// Every break shows a real drop. A vessel that stands lower than this fraction
+// of its own size (the plate) is barely off the floor, so the blow pops its
+// pieces up until the drop is that tall before they land. Taller vessels already
+// have the height and get no hop. Each piece's hop varies by its seeded delay so
+// the pieces do not rise and land as one sheet.
+const minDropFraction = 0.13;
+const hopSpreadMin = 0.75;
+const hopSpreadMax = 1.2;
+const shardDelayMaxSeconds = 0.16;
+// The hop keeps pieces in the air several times longer than a plain drop, so
+// the sideways kick and the spin are scaled down to match: otherwise the same
+// push carries pieces off the frame, and big plate halves turn 60 degrees or
+// more and land stacked on each other's edges.
+const hopKickScale = 0.4;
+// Each piece rises off the floor and glides home along a low arc. The per-piece
+// stagger (from the shard's seeded delay) keeps them from moving in lockstep.
+const repairDurationSeconds = 1;
+const repairStaggerScale = 1.25;
+const repairStaggerMaxSeconds = 0.2;
+// The gold waits for the last piece to dock. applySeamReveal's lead padding
+// keeps the pour invisible for its first ~0.27 s, so opening the gate this much
+// before the last piece lands still shows no gold until everything is home.
+const repairGoldLeadSeconds = 0.15;
+// Peak height of the homeward arc, as a fraction of the vessel's size. Kept low:
+// a tall arc read as a bounce, over-emphasising the move back into shape.
+const repairLiftFraction = 0.04;
 // A press only counts as a strike if the pointer barely moved and was not held:
 // anything else is an orbit drag, which must never break the bowl.
 const clickMaxTravelPx = 5;
@@ -291,18 +321,12 @@ const frontScheduleWarp = 0.85;
 const seamHideDurationSeconds = 0.3;
 const viewportSuspendMs = 180;
 
-// Damped-oscillation settle: overshoots the scattered pose then rings down,
-// which reads as physics-like without a solver.
-function settleEase(t: number): number {
+// Soft lift-off and soft docking, with no whip in the middle: peak speed is
+// about 1.6x the average, where a cubic ease-in-out reaches 3x.
+function easeInOutSine(t: number): number {
   const clamped = Math.min(1, Math.max(0, t));
 
-  return 1 - Math.exp(-5.2 * clamped) * Math.cos(8.5 * clamped);
-}
-
-function easeOutCubic(t: number): number {
-  const clamped = Math.min(1, Math.max(0, t));
-
-  return 1 - (1 - clamped) ** 3;
+  return (1 - Math.cos(Math.PI * clamped)) / 2;
 }
 
 // Poured, not scrubbed: speed falls monotonically from first frame to last, the
@@ -348,6 +372,10 @@ type ShardEntry = {
   mesh: THREE.Mesh;
   source: ShardSource;
 };
+
+// A shard's rigid-body pose in WORLD space. The body origin is the centre of the
+// shard's bounds (bodyCentres), not the mesh origin.
+type ShardWorldPose = { position: THREE.Vector3; quaternion: THREE.Quaternion };
 
 export class KintsugiSceneManager {
   private readonly camera: THREE.PerspectiveCamera;
@@ -472,8 +500,18 @@ export class KintsugiSceneManager {
   // the vessel read as gathering itself back together rather than snapping.
   private autoRepairAtMs: number | null = null;
   private appliedResetToken = 0;
-  // Gold geometry owed for the current break, built during the hold beat.
+  // Gold geometry owed for the current break, built once the pieces are down.
   private seamsDeferred = false;
+  // The live rigid-body fall, from the strike until every piece is at rest.
+  private fallSim: ShardFallSimulation | null = null;
+  // Where each piece came to rest, held through the pause and used as the start
+  // of the flight home. Indexed like shardEntries.
+  private restPoses: ShardWorldPose[] | null = null;
+  // Each shard's body origin in its mesh's own space (centre of its bounds).
+  private bodyCentres: THREE.Vector3[] = [];
+  private vesselSize = 2;
+  // World point the last raycast hit, so the strike knows where the blow landed.
+  private lastHitWorld: THREE.Vector3 | null = null;
 
   // Click detection. The press is tracked so an orbit drag can be told apart
   // from a strike, and the raycaster is reused rather than rebuilt per event.
@@ -534,6 +572,8 @@ export class KintsugiSceneManager {
 
     this.studioLights = addStudioLighting(this.scene);
     this.scene.add(createGroundShadowDisc());
+    // Warm the physics engine now so it is ready before the first strike.
+    void loadShardPhysics();
 
     this.textures = createKintsugiSurfaceTextures();
 
@@ -1197,13 +1237,26 @@ export class KintsugiSceneManager {
   // Settled AND not waiting to repair itself: the vessel is standing still and
   // will accept another strike.
   isCycleIdle(): boolean {
-    return this.transitionStartMs === null && this.autoRepairAtMs === null;
+    return (
+      this.transitionStartMs === null &&
+      this.autoRepairAtMs === null &&
+      this.fallSim === null &&
+      this.restPoses === null
+    );
   }
 
   // Strike the vessel: break it open along fresh cracks radiating from the point
   // struck, then, after a beat, gather it back together with gold in the cracks.
-  strikeVessel(impact: ImpactPoint): void {
+  strikeVessel(impact: ImpactPoint, hitWorld?: THREE.Vector3): void {
     if (!this.isCycleIdle()) {
+      return;
+    }
+
+    // Rapier loads in the background from construction; in the rare case a
+    // strike beats it, the click is simply not taken.
+    if (!isShardPhysicsReady()) {
+      void loadShardPhysics();
+
       return;
     }
 
@@ -1217,9 +1270,12 @@ export class KintsugiSceneManager {
     this.rebuildFracture({ deferSeams: true });
     this.vesselState = "shattered";
     this.transitionDirection = "shattered";
-    this.transitionStartMs = performance.now();
-    this.autoRepairAtMs =
-      this.transitionStartMs + (shatterDurationSeconds + shatterHoldSeconds) * 1000;
+    // No timed transition for the break: the fall runs until the physics says
+    // every piece is at rest, and only then is the repair scheduled.
+    this.transitionStartMs = null;
+    this.autoRepairAtMs = null;
+    this.restPoses = null;
+    this.startFall(hitWorld ?? null);
     // The break starts bare; gold only arrives with the repair.
     this.seamReveal = 0;
     this.revealAnchorMs = null;
@@ -1229,6 +1285,7 @@ export class KintsugiSceneManager {
 
   // Back to an unbroken, gold-free bowl, forgetting the whole strike history.
   resetVessel(): void {
+    this.endFall();
     this.impacts = [];
     this.vesselState = "pristine";
     this.transitionDirection = "pristine";
@@ -1261,7 +1318,7 @@ export class KintsugiSceneManager {
     const impact = this.impactAtPointer(event);
 
     if (impact) {
-      this.strikeVessel(impact);
+      this.strikeVessel(impact, this.lastHitWorld ?? undefined);
     }
   }
 
@@ -1296,6 +1353,8 @@ export class KintsugiSceneManager {
     if (!hit) {
       return null;
     }
+
+    this.lastHitWorld = hit.point.clone();
 
     // Into the struck mesh's own space, which is the surface space the profile
     // samplers work in -- so this stays correct whatever pose the shard is in.
@@ -1786,8 +1845,13 @@ export class KintsugiSceneManager {
   // repaired, so an export taken while the shards are still out shows the
   // finished, gold-seamed vessel rather than a frozen explosion.
   private settleTransitionImmediately(): void {
-    // An export can land mid-break, before the hold beat has built the gold.
+    // An export can land mid-break, before the pieces are down and the gold built.
+    this.endFall();
     this.flushDeferredSeams();
+
+    if (this.vesselState === "shattered") {
+      this.vesselState = "kintsugi";
+    }
 
     if (this.autoRepairAtMs !== null) {
       this.autoRepairAtMs = null;
@@ -1806,46 +1870,188 @@ export class KintsugiSceneManager {
       : (nowMs - this.transitionStartMs) / 1000;
   }
 
-  private shardProgress(entry: ShardEntry, nowMs: number): number {
-    const target = this.vesselState === "shattered" ? 1 : 0;
+  // Drop the vessel: one rigid body per shard, starting exactly where the shard
+  // sits in the whole vessel, given a small knock away from the blow so the
+  // pieces topple rather than settling back into the shape they came from.
+  private startFall(hitWorld: THREE.Vector3 | null): void {
+    this.endFall();
+    this.vesselPivot.updateMatrixWorld(true);
+
+    const bounds = new THREE.Box3();
+    const vesselBox = new THREE.Box3();
+    const worldBox = new THREE.Box3();
+
+    this.bodyCentres = this.shardEntries.map((entry) => {
+      entry.mesh.geometry.computeBoundingBox();
+      bounds.copy(entry.mesh.geometry.boundingBox ?? bounds.makeEmpty());
+      vesselBox.union(bounds);
+      entry.mesh.updateMatrixWorld(true);
+      worldBox.union(bounds.clone().applyMatrix4(entry.mesh.matrixWorld));
+
+      return bounds.getCenter(new THREE.Vector3());
+    });
+
+    if (vesselBox.isEmpty()) {
+      this.vesselSize = 2;
+    } else {
+      vesselBox.getSize(scratchVecA);
+      this.vesselSize = Math.max(scratchVecA.x, scratchVecA.y, scratchVecA.z);
+    }
+
+    // Speeds scale with the vessel so a mug breaks like a small bowl, not a bomb.
+    const speedScale = this.vesselSize / 2;
+    const cellSize = Math.min(0.24, Math.max(0.06, this.vesselSize * 0.1));
+    const standingHeight = worldBox.isEmpty() ? 0 : worldBox.max.y;
+    const hopSpeed = shardHopSpeed(minDropFraction * this.vesselSize - standingHeight);
+    const inputs: ShardBodyInput[] = this.shardEntries.map((entry, index) => {
+      const centre = this.bodyCentres[index];
+      const source = entry.mesh.geometry.getAttribute("position").array as Float32Array;
+      const bodyPositions = new Float32Array(source.length);
+
+      for (let i = 0; i < source.length; i += 3) {
+        bodyPositions[i] = source[i] - centre.x;
+        bodyPositions[i + 1] = source[i + 1] - centre.y;
+        bodyPositions[i + 2] = source[i + 2] - centre.z;
+      }
+
+      entry.mesh.updateMatrixWorld(true);
+
+      const position = centre.clone().applyMatrix4(entry.mesh.matrixWorld);
+      const quaternion = new THREE.Quaternion();
+
+      entry.mesh.matrixWorld.decompose(scratchVecA, quaternion, scratchVecB);
+
+      const scatter = entry.source.scatter;
+      // Outward from the vessel's axis, so walls fall away from the middle.
+      const radial = new THREE.Vector3(position.x, 0, position.z);
+
+      if (radial.lengthSq() < 1e-6) {
+        radial.set(scatter.offsetX, 0, scatter.offsetZ);
+      }
+
+      radial.normalize();
+
+      const linearVelocity = radial.multiplyScalar(
+        (0.35 + 0.25 * Math.abs(scatter.offsetY) * 4) * speedScale,
+      );
+
+      // Pieces nearest the blow are knocked hardest, away from it.
+      if (hitWorld) {
+        const away = position.clone().sub(hitWorld);
+        const distance = away.length() / Math.max(this.vesselSize, 1e-3);
+        const falloff = Math.exp(-(distance * distance) / 0.08);
+
+        if (away.lengthSq() > 1e-8) {
+          away.normalize();
+        }
+
+        linearVelocity.addScaledVector(away, 1.1 * falloff * speedScale);
+        linearVelocity.y += 0.5 * falloff * speedScale;
+      }
+
+      if (hopSpeed > 0) {
+        linearVelocity.x *= hopKickScale;
+        linearVelocity.z *= hopKickScale;
+
+        const spread = Math.min(1, scatter.delaySeconds / shardDelayMaxSeconds);
+
+        linearVelocity.y += hopSpeed * (hopSpreadMin + (hopSpreadMax - hopSpreadMin) * spread);
+      }
+
+      const angularVelocity = new THREE.Vector3(scatter.axisX, scatter.axisY, scatter.axisZ)
+        .normalize()
+        .multiplyScalar((1.2 + scatter.angleRad * 3) * (hopSpeed > 0 ? hopKickScale : 1));
+
+      return { angularVelocity, bodyPositions, linearVelocity, position, quaternion };
+    });
+
+    this.fallSim = new ShardFallSimulation(inputs, cellSize, { hopSpeed });
+  }
+
+  private endFall(): void {
+    this.fallSim?.dispose();
+    this.fallSim = null;
+    this.restPoses = null;
+  }
+
+  private repairProgress(entry: ShardEntry, nowMs: number): number {
     const elapsed = this.transitionElapsedSecondsAt(nowMs);
 
     if (elapsed === Number.POSITIVE_INFINITY) {
-      return target;
+      return 1;
     }
 
-    const delay = entry.source.scatter.delaySeconds;
-    const duration =
-      this.transitionDirection === "shattered"
-        ? shatterDurationSeconds
-        : repairDurationSeconds;
-    const local = Math.min(1, Math.max(0, (elapsed - delay) / duration));
+    const delay = Math.min(
+      repairStaggerMaxSeconds,
+      entry.source.scatter.delaySeconds * repairStaggerScale,
+    );
 
-    if (this.transitionDirection === "shattered") {
-      return settleEase(local);
-    }
-
-    return 1 - easeOutCubic(local);
+    return easeInOutSine((elapsed - delay) / repairDurationSeconds);
   }
 
   private applyShardPoses(nowMs: number): void {
-    const spreadWorld = (shatterSpread / 100) * 1.7;
+    const breaking = this.fallSim !== null || this.restPoses !== null;
 
-    for (const entry of this.shardEntries) {
-      const progress = this.shardProgress(entry, nowMs);
-      const scatter = entry.source.scatter;
-      const amplitude = spreadWorld * progress;
+    if (!breaking) {
+      for (const entry of this.shardEntries) {
+        entry.mesh.position.set(0, -this.vesselCenterY, 0);
+        entry.mesh.quaternion.identity();
+      }
 
-      entry.mesh.position.set(
-        scatter.offsetX * amplitude,
-        -this.vesselCenterY + scatter.offsetY * amplitude,
-        scatter.offsetZ * amplitude,
-      );
-      entry.mesh.quaternion.setFromAxisAngle(
-        axisVector.set(scatter.axisX, scatter.axisY, scatter.axisZ).normalize(),
-        scatter.angleRad * progress * (0.35 + spreadWorld),
-      );
+      return;
     }
+
+    this.vesselPivot.updateMatrixWorld(true);
+    scratchPivotInverse.copy(this.vesselPivot.matrixWorld).invert();
+    this.vesselPivot.matrixWorld.decompose(scratchVecA, scratchPivotQuat, scratchVecB);
+
+    const lift = repairLiftFraction * this.vesselSize;
+
+    this.shardEntries.forEach((entry, index) => {
+      const centre = this.bodyCentres[index];
+
+      if (!centre) {
+        return;
+      }
+
+      if (this.fallSim) {
+        this.fallSim.readPose(index, scratchPose);
+        scratchBodyPos.set(
+          scratchPose.position.x,
+          scratchPose.position.y,
+          scratchPose.position.z,
+        );
+        scratchBodyQuat.set(
+          scratchPose.quaternion.x,
+          scratchPose.quaternion.y,
+          scratchPose.quaternion.z,
+          scratchPose.quaternion.w,
+        );
+      } else if (this.restPoses) {
+        const rest = this.restPoses[index];
+        const t = this.vesselState === "kintsugi" ? this.repairProgress(entry, nowMs) : 0;
+
+        // Home: where the body sits in the whole vessel this frame (the pivot
+        // may be turning, so it is re-read rather than cached).
+        scratchHomeMatrix
+          .makeTranslation(0, -this.vesselCenterY, 0)
+          .premultiply(this.vesselPivot.matrixWorld);
+        scratchHomePos.copy(centre).applyMatrix4(scratchHomeMatrix);
+        scratchBodyPos.lerpVectors(rest.position, scratchHomePos, t);
+        scratchBodyPos.y += lift * Math.sin(Math.PI * t);
+        scratchBodyQuat.slerpQuaternions(rest.quaternion, scratchPivotQuat, t);
+      } else {
+        return;
+      }
+
+      // Body pose -> the mesh's world matrix (the body origin is the shard's
+      // centre, the mesh origin is the vessel's) -> local to the pivot.
+      scratchMeshMatrix
+        .compose(scratchBodyPos, scratchBodyQuat, unitScale)
+        .multiply(scratchOffsetMatrix.makeTranslation(-centre.x, -centre.y, -centre.z))
+        .premultiply(scratchPivotInverse);
+      scratchMeshMatrix.decompose(entry.mesh.position, entry.mesh.quaternion, scratchVecB);
+    });
   }
 
   // Where the front has to start and finish for "no gold at 0, every vein settled
@@ -2101,6 +2307,17 @@ export class KintsugiSceneManager {
     if (this.fractureDirty) {
       this.fractureDirty = false;
       this.seamDirty = false;
+
+      // The pieces are about to be replaced, so a break in progress cannot
+      // continue: land it as repaired.
+      if (this.fallSim || this.restPoses) {
+        this.endFall();
+        this.autoRepairAtMs = null;
+        this.transitionStartMs = null;
+        this.vesselState = "kintsugi";
+        this.transitionDirection = "kintsugi";
+      }
+
       this.rebuildFracture();
       this.needsRender = true;
     } else if (this.seamDirty) {
@@ -2109,18 +2326,56 @@ export class KintsugiSceneManager {
       this.needsRender = true;
     }
 
-    // Once the shards have stopped flying, the scene is momentarily static --
-    // the one window where the deferred gold can be built unseen.
-    if (
-      this.seamsDeferred &&
-      this.transitionElapsedSecondsAt(nowMs) > shatterDurationSeconds
-    ) {
-      this.flushDeferredSeams();
+    let fallActive = false;
+
+    if (this.fallSim) {
+      fallActive = true;
+
+      const deltaSeconds =
+        previousTickMs === null
+          ? 0
+          : Math.min(maxTurntableStepSeconds, Math.max(0, (nowMs - previousTickMs) / 1000));
+
+      // Keeps running through the pause too, so a big piece still rocking gently
+      // when the pause begins finishes that motion instead of freezing.
+      this.fallSim.advance(deltaSeconds);
+
+      if (this.autoRepairAtMs === null && this.fallSim.isDown()) {
+        this.autoRepairAtMs = nowMs + fallPauseSeconds * 1000;
+        // The pieces are down -- the quietest window for building the deferred
+        // gold, which is not needed until the repair.
+        this.flushDeferredSeams();
+      }
     }
 
-    // The vessel repairs itself: once the break has flown apart and held its
-    // beat, the return journey starts on its own, with no second input.
+    // The vessel repairs itself: once the pieces are down and the pause has
+    // passed, the flight home starts on its own, with no second input. It
+    // starts from wherever each piece actually is at that moment.
     if (this.autoRepairAtMs !== null && nowMs >= this.autoRepairAtMs) {
+      if (this.fallSim) {
+        const sim = this.fallSim;
+        const pose: ShardBodyPose = {
+          position: { x: 0, y: 0, z: 0 },
+          quaternion: { w: 1, x: 0, y: 0, z: 0 },
+        };
+
+        this.restPoses = this.shardEntries.map((_, index) => {
+          sim.readPose(index, pose);
+
+          return {
+            position: new THREE.Vector3(pose.position.x, pose.position.y, pose.position.z),
+            quaternion: new THREE.Quaternion(
+              pose.quaternion.x,
+              pose.quaternion.y,
+              pose.quaternion.z,
+              pose.quaternion.w,
+            ),
+          };
+        });
+        sim.dispose();
+        this.fallSim = null;
+      }
+
       this.autoRepairAtMs = null;
       this.vesselState = "kintsugi";
       this.transitionDirection = "kintsugi";
@@ -2137,13 +2392,12 @@ export class KintsugiSceneManager {
     if (transitionElapsed !== Number.POSITIVE_INFINITY) {
       transitionActive = true;
 
-      const longestDuration =
-        (this.transitionDirection === "shattered"
-          ? shatterDurationSeconds
-          : repairDurationSeconds) + 0.25;
+      const longestDuration = repairDurationSeconds + repairStaggerMaxSeconds + 0.05;
 
       if (transitionElapsed > longestDuration) {
         this.transitionStartMs = null;
+        // Every piece is home; the next frames pose them from the whole vessel.
+        this.restPoses = null;
       }
     }
 
@@ -2151,7 +2405,8 @@ export class KintsugiSceneManager {
     const revealGateOpen =
       this.vesselState !== "kintsugi" ||
       this.transitionStartMs === null ||
-      transitionElapsed > repairDurationSeconds * 0.85;
+      transitionElapsed >
+        repairDurationSeconds + repairStaggerMaxSeconds - repairGoldLeadSeconds;
     let revealChanged = false;
 
     if (revealGateOpen && this.seamReveal !== revealTarget) {
@@ -2190,7 +2445,13 @@ export class KintsugiSceneManager {
 
     this.controls.update();
 
-    if (!this.needsRender && !transitionActive && !revealChanged && !yawChanged) {
+    if (
+      !this.needsRender &&
+      !transitionActive &&
+      !fallActive &&
+      !revealChanged &&
+      !yawChanged
+    ) {
       return;
     }
 
@@ -2210,7 +2471,21 @@ export class KintsugiSceneManager {
   }
 }
 
-const axisVector = new THREE.Vector3();
+const scratchVecA = new THREE.Vector3();
+const scratchVecB = new THREE.Vector3();
+const scratchBodyPos = new THREE.Vector3();
+const scratchHomePos = new THREE.Vector3();
+const scratchBodyQuat = new THREE.Quaternion();
+const scratchPivotQuat = new THREE.Quaternion();
+const scratchPivotInverse = new THREE.Matrix4();
+const scratchHomeMatrix = new THREE.Matrix4();
+const scratchMeshMatrix = new THREE.Matrix4();
+const scratchOffsetMatrix = new THREE.Matrix4();
+const unitScale = new THREE.Vector3(1, 1, 1);
+const scratchPose: ShardBodyPose = {
+  position: { x: 0, y: 0, z: 0 },
+  quaternion: { w: 1, x: 0, y: 0, z: 0 },
+};
 const backgroundColor = new THREE.Color();
 const pointerNdc = new THREE.Vector2();
 
