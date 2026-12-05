@@ -3302,6 +3302,61 @@ self-running turntable, with PNG/JPG and MP4/WebM export.
   on the pile, which is the point; a piece that falls inside the mug can still
   stay there.
 
+### Iteration 13 - Separate parts of one shard fall on their own
+
+- Request: on the vase, some shards are made of several parts that visibly do
+  not touch (a shoulder crescent and a sliver of lip) but move as one, so the
+  smaller part hangs in mid-air beside the other; stop those floating parts.
+- Task type: renderer mesh/physics change (Tier 3); no control, schema,
+  timeline, export, fracture layout or gold change.
+- User-visible result: every separate solid part of a shard falls, tumbles and
+  lands on its own; small chips land on the floor. At rest and after repair
+  the vessel looks exactly as before.
+- Source/reference checked: the user's screenshot; a headless count of
+  connected parts per fracture shard (vertices welded at 1e-4, same counts at
+  2e-3) over 20 random breaks per vessel; the fall harness over 40 breaks;
+  GPU Chromium captures of vase strikes, a double strike and the repair, and a
+  bowl strike and repair.
+- Reference inputs: the user's screenshot and description.
+- Docs/contracts read: AGENTS.md verification tiers and edit surface.
+- Root cause: the crack bands are cut out of the wall, and where cracks
+  zig-zag or meet the rim they cut one fracture cell into parts that do not
+  touch. The scene made one mesh and one rigid body per cell, so the parts were
+  welded together. 17/143 vase shards, 21/144 mug, 21/125 bowl and 4/122 plate
+  had more than one part, some as two halves of equal size.
+- Decision: new `shard-pieces.ts` splits each built shard geometry into
+  connected solid parts (parts with both glaze and bisque faces), copying every
+  attribute triangle by triangle and keeping the glaze/bisque material groups.
+  Parts with only one kind of face stay with the nearest solid part instead of
+  falling alone: glaze-only patches not welded to their piece (bowl and mug
+  foot caps, all within 0.0015 of it) and bisque-only specks of crack wall.
+  The first version kept the bisque-only specks as bodies; on the plate rim
+  (about 0.005 across, 8 triangles) Rapier gave them almost no mass (1e-16)
+  and they hung frozen in the air in 4/40 plate breaks. With both faces
+  required no body anywhere is massless and the plate is back to 0/40.
+  scene.ts makes one mesh per part, sharing the shard's source (scatter and
+  repair stagger), so startFall gives each part its own body with no other
+  change. A shard that is one part keeps its geometry untouched.
+- Alternatives rejected: changing the fracture so cells cannot be cut in two
+  (would move the dialed-in gold layout); splitting only in the physics (one
+  mesh cannot follow two bodies); splitting glaze-only patches off too (a glaze
+  skin would fly off its piece).
+- State/output mapping: rebuildFracture -> splitShardPieces per shard ->
+  shardEntries; startFall/applyShardPoses/restPoses already index by entry.
+- Verification: tsc clean; product boundary check passed; vitest src 345/348
+  (the usual three). Harness: no errors; stacked breaks vase 1/40 before and
+  after (284 -> 364 bodies), mug 2 -> 4/40 (three pieces just above the 0.06
+  line, one crumb resting on a piece; within run-to-run noise), bowl 0/40,
+  plate 0/40 (harness now mirrors the plate hop). GPU Chromium at about
+  120 fps: vase, bowl, plate and mug strikes (with second strikes) show no
+  hanging parts, and the repair closes each vessel cleanly. A mug rim arc
+  standing up inside the cup on one second strike is identical with the split
+  turned off, so it predates this change.
+- Skipped checks: full `verify:perf`; at most about 80 extra small bodies and
+  meshes over 40 breaks (about two per break), no new per-frame work.
+- Risks: a tiny chip can rest on top of a larger piece; it is lying there, not
+  hanging, and the stack knock still applies on the vase and mug.
+
 ## Evidence
 
 - Source reviewed: user prompt requirements and supplied kintsugi bowl

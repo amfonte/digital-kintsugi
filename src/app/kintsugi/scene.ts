@@ -17,6 +17,7 @@ import { seatBowlCap, seatBowlShards, seatBowlWall } from "./bowl-seam-seat";
 import { finishPlateSeam } from "./plate-seam-finish";
 import { finishVaseSeam, seatPlateWall, seatVaseShards } from "./vase-seam-fins";
 import { buildSeamGeometry, type SeamGeometrySource } from "./seams";
+import { splitShardPieces } from "./shard-pieces";
 import {
   isShardPhysicsReady,
   loadShardPhysics,
@@ -1711,11 +1712,15 @@ export class KintsugiSceneManager {
       geometry.computeBoundingBox();
       geometry.computeBoundingSphere();
 
-      const mesh = new THREE.Mesh(geometry, [this.glazeMaterial, this.bisqueMaterial]);
+      // One mesh (and so one falling body) per separate solid piece of the
+      // shard, so a part cut off by the cracks never hangs beside its partner.
+      for (const piece of splitShardPieces(geometry, glazeVertexCount)) {
+        const mesh = new THREE.Mesh(piece, [this.glazeMaterial, this.bisqueMaterial]);
 
-      mesh.position.y = -this.vesselCenterY;
-      this.vesselPivot.add(mesh);
-      this.shardEntries.push({ mesh, source });
+        mesh.position.y = -this.vesselCenterY;
+        this.vesselPivot.add(mesh);
+        this.shardEntries.push({ mesh, source });
+      }
     }
 
     if (options?.deferSeams) {
