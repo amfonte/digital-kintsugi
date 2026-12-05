@@ -1,7 +1,14 @@
 import { defineToolcraft } from "@/toolcraft/runtime";
+import type { ToolcraftControlSectionSchema } from "@/toolcraft/runtime";
 
-import { defaultGlazePresetId, glazePickerItems } from "./kintsugi/glaze-library";
-import { defaultVesselPresetId, vesselPickerItems } from "./kintsugi/vessel-library";
+import {
+  defaultGlazePresetId,
+  glazePickerItems,
+} from "./kintsugi/glaze-library";
+import {
+  defaultVesselPresetId,
+  vesselPickerItems,
+} from "./kintsugi/vessel-library";
 
 export const appSchema = defineToolcraft({
   canvas: {
@@ -182,7 +189,8 @@ export const appSchema = defineToolcraft({
               label: "Exposure",
               max: 100,
               min: 25,
-              performanceReason: "Sets one renderer tone-mapping scalar per change.",
+              performanceReason:
+                "Sets one renderer tone-mapping scalar per change.",
               performanceRole: "responsiveness",
               sliderValueKind: "continuous",
               step: 1,
@@ -193,50 +201,60 @@ export const appSchema = defineToolcraft({
           },
           title: "Lighting",
         },
-        {
-          controls: {
-            rotX: {
-              defaultValue: 0,
-              label: "X",
-              max: 180,
-              min: -180,
-              performanceReason: "Sets one group rotation component per change.",
-              performanceRole: "responsiveness",
-              sliderValueKind: "continuous",
-              step: 1,
-              target: "orientation.x",
-              type: "slider",
-              unit: "°",
-            },
-            rotY: {
-              defaultValue: 0,
-              label: "Y",
-              max: 180,
-              min: -180,
-              performanceReason: "Sets one group rotation component per change.",
-              performanceRole: "responsiveness",
-              sliderValueKind: "continuous",
-              step: 1,
-              target: "orientation.y",
-              type: "slider",
-              unit: "°",
-            },
-            rotZ: {
-              defaultValue: 0,
-              label: "Z",
-              max: 180,
-              min: -180,
-              performanceReason: "Sets one group rotation component per change.",
-              performanceRole: "responsiveness",
-              sliderValueKind: "continuous",
-              step: 1,
-              target: "orientation.z",
-              type: "slider",
-              unit: "°",
-            },
-          },
-          title: "Orientation",
-        },
+        // Orientation is a dev-only debugging aid: shown on localhost (vite dev)
+        // and stripped from production builds. The scene falls back to the
+        // default 0/0/0 pose when these values are absent.
+        ...(import.meta.env.DEV
+          ? [
+              {
+                controls: {
+                  rotX: {
+                    defaultValue: 0,
+                    label: "X",
+                    max: 180,
+                    min: -180,
+                    performanceReason:
+                      "Sets one group rotation component per change.",
+                    performanceRole: "responsiveness",
+                    sliderValueKind: "continuous",
+                    step: 1,
+                    target: "orientation.x",
+                    type: "slider",
+                    unit: "°",
+                  },
+                  rotY: {
+                    defaultValue: 0,
+                    label: "Y",
+                    max: 180,
+                    min: -180,
+                    performanceReason:
+                      "Sets one group rotation component per change.",
+                    performanceRole: "responsiveness",
+                    sliderValueKind: "continuous",
+                    step: 1,
+                    target: "orientation.y",
+                    type: "slider",
+                    unit: "°",
+                  },
+                  rotZ: {
+                    defaultValue: 0,
+                    label: "Z",
+                    max: 180,
+                    min: -180,
+                    performanceReason:
+                      "Sets one group rotation component per change.",
+                    performanceRole: "responsiveness",
+                    sliderValueKind: "continuous",
+                    step: 1,
+                    target: "orientation.z",
+                    type: "slider",
+                    unit: "°",
+                  },
+                },
+                title: "Orientation",
+              } satisfies ToolcraftControlSectionSchema,
+            ]
+          : []),
         {
           controls: {
             backgroundColor: {
@@ -250,7 +268,8 @@ export const appSchema = defineToolcraft({
             includeBackground: {
               defaultValue: true,
               label: "Include",
-              performanceReason: "Toggles the scene clear color between color and transparent.",
+              performanceReason:
+                "Toggles the scene clear color between color and transparent.",
               performanceRole: "responsiveness",
               target: "export.includeBackground",
               type: "switch",
@@ -312,7 +331,8 @@ export const appSchema = defineToolcraft({
                 { label: "MP4", value: "mp4" },
                 { label: "WebM", value: "webm" },
               ],
-              performanceReason: "Changes the offline video encoder container only.",
+              performanceReason:
+                "Changes the offline video encoder container only.",
               performanceRole: "responsiveness",
               target: "export.video.format",
               type: "select",
