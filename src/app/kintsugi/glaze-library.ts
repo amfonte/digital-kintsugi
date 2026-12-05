@@ -237,7 +237,7 @@ export const glazePresets: readonly GlazePreset[] = [
 // radius. Preset `tiling` is the visible count; texture.repeat = tiling / this.
 export const glazeDiscTilingScale = 3;
 
-export const defaultGlazePresetId = "speckled-ceramic";
+export const defaultGlazePresetId = "glazed-ceramic";
 
 function glazeFormId(
   formId: string,
